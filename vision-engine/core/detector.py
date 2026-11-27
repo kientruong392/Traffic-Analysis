@@ -1,6 +1,7 @@
-"""Nạp YOLO, nhận diện phương tiện, vẽ kết quả và mã hóa ảnh Base64."""
+"""Nạp YOLO, chuyển đổi mô hình, nhận diện phương tiện và mã hóa ảnh Base64."""
 
 import base64
+import gc
 import time
 from threading import Lock
 
@@ -9,32 +10,110 @@ import numpy as np
 import torch
 
 from config import (
-    COLORS, CONFIDENCE, INPUT_SIZE, JPEG_QUALITY, MAX_FRAME_SIZE,
-    MAX_UPLOAD, MODEL_PATH, VEHICLE_CLASSES,
+    AVAILABLE_MODELS,
+    COLORS,
+    CONFIDENCE,
+    DEFAULT_MODEL_ID,
+    INPUT_SIZE,
+    JPEG_QUALITY,
+    MAX_FRAME_SIZE,
+    MAX_UPLOAD,
+    VEHICLE_CLASSES,
+    VIDEO_JPEG_QUALITY,
+    resolve_model_path,
 )
 from core import ProcessingError
 from core.tracker import AnalysisOptions, ROI, VehicleTracker, track_and_count
 from ultralytics import YOLO
 
-# Nạp trọng số một lần khi service khởi động; các phiên dùng chung model này.
 device = "cuda:0" if torch.cuda.is_available() else "cpu"
-model = YOLO(str(MODEL_PATH))
-model.to(device)
-model_info = {
-    "name": "YOLOv8n",
-    "parameters": sum(parameter.numel() for parameter in model.model.parameters()),
-    "device": device,
-    "input_size": INPUT_SIZE,
-    "confidence": CONFIDENCE,
-    "classes": list(VEHICLE_CLASSES),
-}
 
-# Ảnh và video cùng dùng khóa này để không chạy đồng thời trên một model.
+# Ảnh, video và thao tác đổi model cùng dùng khóa này để không xung đột trên GPU/CPU.
 processing_lock = Lock()
+current_model_id = DEFAULT_MODEL_ID
+model: YOLO | None = None
+model_info: dict = {}
 
 
-def encode_frame(frame):
-    ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+def get_model_info() -> dict:
+    return {
+        **model_info,
+        "available_models": [
+            {"id": spec["id"], "name": spec["name"]}
+            for spec in AVAILABLE_MODELS.values()
+        ],
+    }
+
+
+def _load_model(model_id: str) -> dict:
+    global model, current_model_id
+    if model_id not in AVAILABLE_MODELS:
+        raise ProcessingError(
+            f"Mô hình '{model_id}' chưa được hỗ trợ.", 400
+        )
+
+    spec = AVAILABLE_MODELS[model_id]
+    weight_path = resolve_model_path(model_id)
+    try:
+        loaded = YOLO(str(weight_path))
+        loaded.to(device)
+        # Warm-up 1 frame rỗng để lần suy luận đầu tiên không bị trễ bất thường.
+        dummy = np.zeros((INPUT_SIZE, INPUT_SIZE, 3), dtype=np.uint8)
+        loaded.predict(dummy, imgsz=INPUT_SIZE, device=device, verbose=False)
+    except Exception as cause:
+        raise ProcessingError(
+            f"Không thể nạp mô hình {spec['name']}: {cause}", 500
+        ) from cause
+
+    model = loaded
+    current_model_id = model_id
+    model_info.clear()
+    model_info.update(
+        {
+            "id": spec["id"],
+            "name": spec["name"],
+            "parameters": sum(
+                parameter.numel() for parameter in loaded.model.parameters()
+            ),
+            "device": device,
+            "input_size": INPUT_SIZE,
+            "confidence": CONFIDENCE,
+            "classes": list(VEHICLE_CLASSES),
+            "available_models": [
+                {"id": item["id"], "name": item["name"]}
+                for item in AVAILABLE_MODELS.values()
+            ],
+        }
+    )
+    return get_model_info()
+
+
+def switch_model(model_id: str) -> dict:
+    global model
+    with processing_lock:
+        if model_id == current_model_id and model is not None:
+            return get_model_info()
+        old_model = model
+        model = None
+        del old_model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        try:
+            return _load_model(model_id)
+        except Exception:
+            # Nếu đổi sang model mới thất bại, nạp lại model cũ để service không trống.
+            if model is None:
+                _load_model(current_model_id)
+            raise
+
+
+# Nạp trọng số mặc định một lần khi service khởi động.
+_load_model(DEFAULT_MODEL_ID)
+
+
+def encode_frame(frame, quality=JPEG_QUALITY):
+    ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise ProcessingError("Không mã hóa được khung hình.", 500)
     return "data:image/jpeg;base64," + base64.b64encode(buffer).decode("ascii")
@@ -51,15 +130,8 @@ def resize_frame(frame):
     return frame
 
 
-def analyze_frame(frame, options: AnalysisOptions, tracker: VehicleTracker | None = None):
-    """Hàm dùng chung cho ảnh, frame video và frame camera."""
-    started = time.perf_counter()
-    frame = resize_frame(frame)
+def annotate_frame(frame, prediction, options, tracker):
     height, width = frame.shape[:2]
-    prediction = model.predict(
-        frame, classes=list(VEHICLE_CLASSES), conf=CONFIDENCE,
-        imgsz=INPUT_SIZE, device=device, verbose=False,
-    )[0]
     boxes = prediction.boxes.cpu().numpy()
     vehicles, counts = track_and_count(boxes, frame, options, tracker)
     use_tracking = tracker is not None and options.tracking
@@ -81,14 +153,32 @@ def analyze_frame(frame, options: AnalysisOptions, tracker: VehicleTracker | Non
         )
 
     # ROI do canvas vẽ để có thể xóa / thay đổi khi tạm dừng.
-    elapsed = time.perf_counter() - started
     return {
-        "image": encode_frame(frame), "counts": counts,
+        "image": encode_frame(frame, VIDEO_JPEG_QUALITY if tracker is not None else JPEG_QUALITY),
+        "counts": counts,
         "count_mode": "unique" if use_tracking else "snapshot", "tracking": use_tracking,
         "width": width, "height": height, "detections": len(boxes),
         "inference_ms": round(prediction.speed["inference"], 2),
-        "processing_fps": round(1 / max(elapsed, 0.000001), 2), "model": model_info,
+        "model": get_model_info(),
     }
+
+
+def analyze_frames(frames, options: AnalysisOptions, tracker: VehicleTracker | None = None):
+    if model is None:
+        raise ProcessingError("Mô hình chưa sẵn sàng.", 503)
+    started = time.perf_counter()
+    frames = [resize_frame(frame) for frame in frames]
+    # YOLO nhận cả nhóm trong một lần gọi. ByteTrack vẫn nhận từng frame theo thứ tự.
+    predictions = model.predict(
+        frames, classes=list(VEHICLE_CLASSES), conf=CONFIDENCE,
+        imgsz=INPUT_SIZE, device=device, verbose=False,
+    )
+    results = [annotate_frame(frame, prediction, options, tracker)
+               for frame, prediction in zip(frames, predictions, strict=True)]
+    fps = round(len(frames) / (time.perf_counter() - started), 2)
+    for result in results:
+        result["processing_fps"] = fps
+    return results
 
 
 def analyze_image(data: bytes, roi: ROI | None):
@@ -98,7 +188,7 @@ def analyze_image(data: bytes, roi: ROI | None):
     if frame is None:
         raise ProcessingError("File không phải ảnh hợp lệ hoặc ảnh đã hỏng.")
     with processing_lock:
-        result = analyze_frame(frame, AnalysisOptions(roi=roi, tracking=False))
+        result = analyze_frames([frame], AnalysisOptions(roi=roi, tracking=False))[0]
     return {
         **result, "session_id": None, "done": True,
         "frame_index": 1, "total_frames": 1, "source_fps": 0,

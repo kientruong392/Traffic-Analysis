@@ -12,13 +12,20 @@ export type VehicleCounts = {
   bicycle: number;
 };
 
+export type ModelOption = {
+  id: string;
+  name: string;
+};
+
 export type ModelInfo = {
+  id?: string;
   name: string;
   parameters: number;
   device: string;
   input_size: number;
   confidence: number;
   classes: number[];
+  available_models?: ModelOption[];
 };
 
 export type AnalysisResult = {
@@ -40,7 +47,37 @@ export type AnalysisResult = {
 };
 
 export type ActionResult<T> =
-  { success: true; data: T } | { success: false; error: string };
+  | { success: true; data: T }
+  | { success: false; error: string };
+
+// Kết quả ngoài cùng là frame cuối. Các frame trước đó có bộ đếm riêng để phát lại.
+export type VideoChunk = AnalysisResult & { earlier_frames: AnalysisResult[] };
+
+export type RunRecord = {
+  id: string;
+  runNumber: number;
+  createdAt: string;
+  sourceType: SourceType;
+  sourceName: string;
+  modelId: string;
+  modelName: string;
+  parametersM: number | null;
+  device: string;
+  inputSize: number | null;
+  confidence: number | null;
+  tracking: boolean;
+  roiLabel: string;
+  limitLabel: string | null;
+  resolution: string;
+  framesProcessed: number;
+  videoDurationSec: number | null;
+  sourceFps: number;
+  avgInferenceMs: number;
+  avgProcessingFps: number;
+  avgDetections: number;
+  totalVehicles: number;
+  counts: VehicleCounts;
+};
 
 export const EMPTY_COUNTS: VehicleCounts = {
   car: 0,
@@ -49,4 +86,12 @@ export const EMPTY_COUNTS: VehicleCounts = {
   truck: 0,
   bicycle: 0,
 };
+
+export const DEFAULT_MODELS: ModelOption[] = [
+  { id: "yolov5nu", name: "YOLOv5nu" },
+  { id: "yolov8n", name: "YOLOv8n" },
+  { id: "yolo11n", name: "YOLO11n" },
+];
+
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_RECORDS = 10;

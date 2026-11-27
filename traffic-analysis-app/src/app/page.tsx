@@ -5,46 +5,50 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
 } from "react";
 import {
-  Activity,
-  ArrowUpRight,
-  Bike,
-  Bus,
-  Camera,
-  Car,
+  AlertCircle,
   CheckCircle2,
-  CircleHelp,
   Cpu,
-  ImagePlus,
-  Loader2,
-  Pause,
-  Play,
-  RotateCcw,
   ScanLine,
-  Square,
-  Truck,
   Video,
   X,
 } from "lucide-react";
 import { FrameCanvas } from "@/components/frame-canvas";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ModelSpecsPanel } from "@/components/model-specs-panel";
+import { RecordsPanel } from "@/components/records-panel";
+import { SourceToolbar } from "@/components/source-toolbar";
+import { VehicleStatsPanel } from "@/components/vehicle-stats-panel";
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Tooltip,
   TooltipContent,
@@ -56,8 +60,10 @@ import {
   processImageAction,
   processVideoChunkAction,
   stopSessionAction,
+  switchModelAction,
 } from "@/actions/traffic";
 import {
+  DEFAULT_MODELS,
   EMPTY_COUNTS,
   MAX_UPLOAD_BYTES,
   type AnalysisResult,
@@ -65,63 +71,146 @@ import {
   type ROI,
   type SourceType,
 } from "@/lib/traffic";
+import {
+  appendRunRecord,
+  clearRunRecords,
+  getRecordsSnapshot,
+  getServerRecordsSnapshot,
+  subscribeRecords,
+} from "@/lib/records-store";
 
-const vehicles = [
-  {
-    key: "car",
-    label: "Ô tô",
-    icon: Car,
-    color: "bg-blue-50 text-blue-600",
-    classId: 2,
-  },
-  {
-    key: "motorcycle",
-    label: "Xe máy",
-    icon: Bike,
-    color: "bg-teal-50 text-teal-700",
-    classId: 3,
-  },
-  {
-    key: "bus",
-    label: "Xe buýt",
-    icon: Bus,
-    color: "bg-amber-50 text-amber-600",
-    classId: 5,
-  },
-  {
-    key: "truck",
-    label: "Xe tải",
-    icon: Truck,
-    color: "bg-violet-50 text-violet-600",
-    classId: 7,
-  },
-  {
-    key: "bicycle",
-    label: "Xe đạp",
-    icon: Bike,
-    color: "bg-rose-50 text-rose-600",
-    classId: 1,
-  },
-] as const;
+type SessionMetrics = {
+  frames: number;
+  sumInferenceMs: number;
+  sumProcessingFps: number;
+  sumDetections: number;
+  sourceType: SourceType;
+  sourceName: string;
+  roiLabel: string;
+  limitLabel: string | null;
+  lastFrame: AnalysisResult | null;
+};
+
+function formatROI(box: ROI | null) {
+  if (!box) return "Toàn khung";
+  return `ROI (${(box.x1 * 100).toFixed(0)}%,${(box.y1 * 100).toFixed(0)}%)–(${(box.x2 * 100).toFixed(0)}%,${(box.y2 * 100).toFixed(0)}%)`;
+}
+
+function formatDurationLimit(totalSec: number) {
+  if (totalSec <= 0) return null;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatTimeNow() {
+  return new Date().toLocaleTimeString("vi-VN", {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
 
 export default function Home() {
   const [source, setSource] = useState<SourceType>("image");
   const [file, setFile] = useState<File | null>(null);
   const [cameraUrl, setCameraUrl] = useState("");
+  const [limitMinutes, setLimitMinutes] = useState("");
+  const [limitSeconds, setLimitSeconds] = useState("");
   const [image, setImage] = useState<string | null>(null);
   const [roi, setROI] = useState<ROI | null>(null);
   const [tracking, setTracking] = useState(true);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [model, setModel] = useState<ModelInfo | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
+  const [switchingModel, setSwitchingModel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [framePending, setFramePending] = useState(false);
   const [isPending, runAction] = useTransition();
+  const records = useSyncExternalStore(
+    subscribeRecords,
+    getRecordsSnapshot,
+    getServerRecordsSnapshot,
+  );
+
   const previewUrl = useRef<string | null>(null);
   const selection = useRef(0);
   const activeSession = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionMetrics = useRef<SessionMetrics | null>(null);
+
+  function startSessionMetrics(
+    nextSource: SourceType,
+    nextSourceName: string,
+    nextRoi: ROI | null,
+    nextLimitLabel: string | null,
+  ) {
+    sessionMetrics.current = {
+      frames: 0,
+      sumInferenceMs: 0,
+      sumProcessingFps: 0,
+      sumDetections: 0,
+      sourceType: nextSource,
+      sourceName: nextSourceName,
+      roiLabel: formatROI(nextRoi),
+      limitLabel: nextLimitLabel,
+      lastFrame: null,
+    };
+  }
+
+  function recordFrameSample(frame: AnalysisResult) {
+    const metrics = sessionMetrics.current;
+    if (!metrics || frame.inference_ms <= 0) return;
+    metrics.frames += 1;
+    metrics.sumInferenceMs += frame.inference_ms;
+    metrics.sumProcessingFps += frame.processing_fps;
+    metrics.sumDetections += frame.detections;
+    metrics.lastFrame = frame;
+  }
+
+  function commitSessionRecord() {
+    const metrics = sessionMetrics.current;
+    sessionMetrics.current = null;
+    if (!metrics || metrics.frames === 0 || !metrics.lastFrame) return;
+
+    const frame = metrics.lastFrame;
+    const totalVehicles = Object.values(frame.counts).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    const frameModel = frame.model;
+    const videoDurationSec =
+      metrics.sourceType === "video" && frame.source_fps > 0
+        ? frame.frame_index / frame.source_fps
+        : null;
+
+    appendRunRecord({
+      createdAt: formatTimeNow(),
+      sourceType: metrics.sourceType,
+      sourceName: metrics.sourceName,
+      modelId: frameModel?.id ?? frameModel?.name ?? "unknown",
+      modelName: frameModel?.name ?? "YOLO",
+      parametersM: frameModel ? frameModel.parameters / 1_000_000 : null,
+      device: frameModel ? frameModel.device.toUpperCase() : "—",
+      inputSize: frameModel?.input_size ?? null,
+      confidence: frameModel?.confidence ?? null,
+      tracking: frame.tracking,
+      roiLabel: metrics.roiLabel,
+      limitLabel: metrics.limitLabel,
+      resolution: `${frame.width} × ${frame.height}`,
+      framesProcessed: metrics.frames,
+      videoDurationSec,
+      sourceFps: frame.source_fps,
+      avgInferenceMs: metrics.sumInferenceMs / metrics.frames,
+      avgProcessingFps: metrics.sumProcessingFps / metrics.frames,
+      avgDetections: metrics.sumDetections / metrics.frames,
+      totalVehicles,
+      counts: { ...frame.counts },
+    });
+  }
 
   // Đây cũng là Server Action; trình duyệt không gọi trực tiếp FastAPI.
   useEffect(() => {
@@ -149,36 +238,64 @@ export default function Home() {
     [],
   );
 
-  // Chờ mỗi action hoàn tất rồi mới lấy nhóm frame tiếp theo, không dùng setInterval.
+  // Phát nhóm hiện tại trong lúc Server Action lấy nhóm tiếp theo.
   useEffect(() => {
     if (!sessionId || !running) return;
+    const id = sessionId;
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
 
-    function nextChunk() {
+    async function readChunk() {
+      const started = performance.now();
+      const response = await processVideoChunkAction(id, { roi, tracking });
+      if (!response.success) throw new Error(response.error);
+      const { earlier_frames, ...last } = response.data;
+      const frames = [...earlier_frames, last];
+      // Chia đều thời gian chờ AI cho các frame, tối đa bằng tốc độ phát của nguồn.
+      const interval = Math.max(
+        1000 / (last.source_fps || 30),
+        Math.min(250, (performance.now() - started) / frames.length),
+      );
+      return { frames, interval, done: last.done };
+    }
+
+    async function displayChunk(chunk: Awaited<ReturnType<typeof readChunk>>) {
+      for (const frame of chunk.frames) {
+        if (activeSession.current !== id) return;
+        recordFrameSample(frame);
+        // Khi tạm dừng, nhận nốt kết quả đã xử lý để số đếm khớp vị trí đọc.
+        if (cancelled && frame !== chunk.frames.at(-1)) continue;
+        setResult(frame);
+        setImage(frame.image);
+        if (!cancelled && !frame.done)
+          await new Promise<void>((resolve) =>
+            setTimeout(resolve, chunk.interval),
+          );
+      }
+    }
+
+    async function play() {
       setFramePending(true);
-      startTransition(async () => {
-        try {
-          const response = await processVideoChunkAction(sessionId!, {
-            roi,
-            tracking,
-          });
-          // Khi tạm dừng, vẫn nhận nốt frame đang xử lý để không bỏ mất EOF.
-          if (activeSession.current !== sessionId) return;
-          if (!response.success) throw new Error(response.error);
-          setResult(response.data);
-          setImage(response.data.image);
-          setModel(response.data.model);
-          setConnected(true);
-          if (response.data.done) {
-            activeSession.current = null;
-            setRunning(false);
-            setSessionId(null);
-          } else if (!cancelled) {
-            timer = setTimeout(nextChunk, 60);
+      try {
+        let chunk = await readChunk();
+        while (activeSession.current === id) {
+          // Chỉ đọc trước một nhóm để giới hạn bộ nhớ và giữ đúng thứ tự ByteTrack.
+          const [next] = await Promise.all([
+            !cancelled && !chunk.done ? readChunk() : null,
+            displayChunk(chunk),
+          ]);
+          if (!next) {
+            if (chunk.done && activeSession.current === id) {
+              activeSession.current = null;
+              setRunning(false);
+              setSessionId(null);
+              commitSessionRecord();
+            }
+            break;
           }
-        } catch (cause) {
-          if (activeSession.current !== sessionId) return;
+          chunk = next;
+        }
+      } catch (cause) {
+        if (activeSession.current === id) {
           setError(
             cause instanceof Error
               ? cause.message
@@ -187,22 +304,54 @@ export default function Home() {
           setRunning(false);
           activeSession.current = null;
           setSessionId(null);
-          await stopSessionAction(sessionId!);
-        } finally {
-          setFramePending(false);
+          commitSessionRecord();
+          await stopSessionAction(id);
         }
-      });
+      } finally {
+        setFramePending(false);
+      }
     }
 
-    timer = setTimeout(nextChunk, 0);
+    const timer = setTimeout(play, 0);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [sessionId, running, roi, tracking]);
 
+  async function handleSwitchModel(modelId: string) {
+    if (!modelId || modelId === (model?.id ?? "yolov8n")) return;
+    setError(null);
+    setSwitchingModel(true);
+    try {
+      const response = await switchModelAction(modelId);
+      if (!response.success) throw new Error(response.error);
+      setModel(response.data);
+      setConnected(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Không thể chuyển mô hình YOLO.",
+      );
+    } finally {
+      setSwitchingModel(false);
+    }
+  }
+
   function changeROI(box: ROI | null) {
     setROI(box);
+    if (sessionMetrics.current) {
+      sessionMetrics.current = {
+        ...sessionMetrics.current,
+        frames: 0,
+        sumInferenceMs: 0,
+        sumProcessingFps: 0,
+        sumDetections: 0,
+        roiLabel: formatROI(box),
+        lastFrame: null,
+      };
+    }
     // Thay vùng đếm là bắt đầu thống kê mới, không trộn kết quả hai ROI.
     setResult((previous) =>
       previous ? { ...previous, counts: EMPTY_COUNTS } : null,
@@ -289,6 +438,17 @@ export default function Home() {
       setRunning(true);
       return;
     }
+    const maxDurationSec =
+      source === "video"
+        ? (Number(limitMinutes) || 0) * 60 + (Number(limitSeconds) || 0)
+        : 0;
+    const limitLabel =
+      source === "video" ? formatDurationLimit(maxDurationSec) : null;
+    const sourceName =
+      source === "camera"
+        ? cameraUrl.trim() || "Camera RTSP"
+        : (file?.name ?? "Tệp không tên");
+
     runAction(async () => {
       try {
         selection.current += 1;
@@ -298,6 +458,9 @@ export default function Home() {
         form.set("url", cameraUrl);
         form.set("roi", JSON.stringify(roi));
         form.set("tracking", String(tracking));
+        if (source === "video" && maxDurationSec > 0) {
+          form.set("max_duration_sec", String(maxDurationSec));
+        }
         const response =
           source === "image"
             ? await processImageAction(form)
@@ -307,6 +470,42 @@ export default function Home() {
         setImage(response.data.image);
         setModel(response.data.model);
         setConnected(true);
+
+        if (source === "image") {
+          const totalVehicles = Object.values(response.data.counts).reduce(
+            (sum, count) => sum + count,
+            0,
+          );
+          appendRunRecord({
+            createdAt: formatTimeNow(),
+            sourceType: "image",
+            sourceName,
+            modelId: response.data.model.id ?? response.data.model.name,
+            modelName: response.data.model.name,
+            parametersM: response.data.model.parameters / 1_000_000,
+            device: response.data.model.device.toUpperCase(),
+            inputSize: response.data.model.input_size,
+            confidence: response.data.model.confidence,
+            tracking: false,
+            roiLabel: formatROI(roi),
+            limitLabel: null,
+            resolution: `${response.data.width} × ${response.data.height}`,
+            framesProcessed: 1,
+            videoDurationSec: null,
+            sourceFps: 0,
+            avgInferenceMs: response.data.inference_ms,
+            avgProcessingFps: response.data.processing_fps,
+            avgDetections: response.data.detections,
+            totalVehicles,
+            counts: { ...response.data.counts },
+          });
+          activeSession.current = null;
+          setSessionId(null);
+          setRunning(false);
+          return;
+        }
+
+        startSessionMetrics(source, sourceName, roi, limitLabel);
         activeSession.current = response.data.session_id;
         setSessionId(response.data.session_id);
         // Camera dừng ở ảnh xem trước để chọn ROI trước khi đếm.
@@ -324,6 +523,7 @@ export default function Home() {
   function stopAnalysis() {
     activeSession.current = null;
     setRunning(false);
+    commitSessionRecord();
     runAction(async () => {
       if (sessionId) {
         const response = await stopSessionAction(sessionId);
@@ -334,424 +534,308 @@ export default function Home() {
   }
 
   const counts = result?.counts ?? EMPTY_COUNTS;
-  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const locked = running || isPending || framePending;
+  const locked = running || isPending || framePending || switchingModel;
   const uniqueMode = source !== "image" && tracking;
   const progress = result?.total_frames
     ? Math.min(100, (result.frame_index / result.total_frames) * 100)
     : 0;
   const canStart = source === "camera" ? cameraUrl.trim().length > 0 : !!file;
 
+  const modelOptions = model?.available_models ?? DEFAULT_MODELS;
+  const modelSelectItems = modelOptions.map((item) => ({
+    value: item.id,
+    label: item.name,
+  }));
+  const activeModelId =
+    model?.id ??
+    modelOptions.find(
+      (item) => item.name.toLowerCase() === model?.name.toLowerCase(),
+    )?.id ??
+    "yolov8n";
+
+  const statusLabel = running
+    ? "Đang phân tích"
+    : isPending
+      ? "Đang xử lý…"
+      : sessionId
+        ? "Tạm dừng / Xem trước"
+        : result?.done
+          ? "Đã hoàn tất"
+          : "Chờ nguồn dữ liệu";
+
   return (
-    <div className="min-h-screen bg-slate-50/80">
-      <header className="border-b bg-white">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-5 md:px-8">
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-teal-700 p-2.5 text-white">
-              <ScanLine className="size-6" />
+    <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:overflow-hidden">
+      <header className="shrink-0 border-b bg-card">
+        <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-4 px-3 md:px-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <ScanLine className="size-4" />
             </div>
-            <div>
-              <p className="font-semibold tracking-tight">Traffic Vision</p>
-              <p className="text-xs text-muted-foreground">
-                Phân loại phương tiện giao thông
-              </p>
-            </div>
+            <span className="text-sm font-semibold tracking-tight">
+              Traffic Vision
+            </span>
+            <Separator orientation="vertical" className="hidden h-4 sm:block" />
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              Phân loại phương tiện giao thông
+            </span>
           </div>
-          <Badge variant="outline" className="gap-2 px-3 py-1.5">
-            <span
-              className={`size-2 rounded-full ${connected === null ? "bg-amber-400" : connected ? "bg-teal-500" : "bg-slate-400"}`}
-            />
-            {connected === null
-              ? "Đang kiểm tra AI"
-              : connected
-                ? "AI Service sẵn sàng"
-                : "Chưa kết nối AI"}
-          </Badge>
+
+          <div className="flex items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger
+                render={<div className="flex items-center" />}
+              >
+                <Select
+                  items={modelSelectItems}
+                  value={activeModelId}
+                  disabled={
+                    !connected || locked || switchingModel || !!sessionId
+                  }
+                  onValueChange={(value) => {
+                    if (value) void handleSwitchModel(value);
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Chọn mô hình YOLO"
+                    className="min-w-32 text-xs"
+                  >
+                    {switchingModel ? (
+                      <Spinner />
+                    ) : (
+                      <Cpu className="text-primary" />
+                    )}
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false} align="end">
+                    <SelectGroup>
+                      {modelSelectItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </TooltipTrigger>
+              <TooltipContent>
+                {sessionId
+                  ? "Kết thúc phiên hiện tại trước khi đổi mô hình YOLO"
+                  : "Chuyển đổi mô hình YOLO đang chạy trên AI Service"}
+              </TooltipContent>
+            </Tooltip>
+
+            <Badge
+              variant={
+                connected === false
+                  ? "destructive"
+                  : connected
+                    ? "outline"
+                    : "secondary"
+              }
+              className={
+                connected
+                  ? "border-primary/30 bg-accent text-accent-foreground"
+                  : undefined
+              }
+            >
+              {connected === null ? (
+                <Spinner />
+              ) : connected ? (
+                <CheckCircle2 className="text-primary" />
+              ) : (
+                <AlertCircle />
+              )}
+              {connected === null
+                ? "Đang kiểm tra AI"
+                : connected
+                  ? "AI sẵn sàng"
+                  : "Chưa kết nối AI"}
+            </Badge>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] space-y-6 px-4 py-7 md:px-8">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="mb-1 text-xs font-medium uppercase tracking-[0.2em] text-teal-700">
-              Bảng điều khiển
-            </p>
-            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-              Quan sát. Nhận diện. Thống kê.
-            </h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Ứng dụng mô hình YOLO vào phân loại phương tiện giao thông.
-            </p>
-          </div>
-          <Badge variant="secondary" className="gap-1.5">
-            <Cpu className="size-3.5" /> YOLOv8 nano
-          </Badge>
-        </div>
+      <main className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1 flex-col gap-2.5 p-2.5 md:p-3 lg:overflow-hidden">
+        <SourceToolbar
+          source={source}
+          file={file}
+          cameraUrl={cameraUrl}
+          limitMinutes={limitMinutes}
+          limitSeconds={limitSeconds}
+          tracking={tracking}
+          sessionId={sessionId}
+          running={running}
+          isPending={isPending}
+          framePending={framePending}
+          switchingModel={switchingModel}
+          done={!!result?.done}
+          canStart={canStart}
+          fileInputRef={fileInputRef}
+          onSourceChange={changeSource}
+          onFileChoose={chooseFile}
+          onCameraUrlChange={setCameraUrl}
+          onLimitMinutesChange={setLimitMinutes}
+          onLimitSecondsChange={setLimitSeconds}
+          onTrackingChange={(checked) => {
+            setTracking(checked);
+            if (sessionMetrics.current) {
+              sessionMetrics.current = {
+                ...sessionMetrics.current,
+                frames: 0,
+                sumInferenceMs: 0,
+                sumProcessingFps: 0,
+                sumDetections: 0,
+                lastFrame: null,
+              };
+            }
+            setResult((previous) =>
+              previous ? { ...previous, counts: EMPTY_COUNTS } : null,
+            );
+          }}
+          onStart={startAnalysis}
+          onPause={() => setRunning(false)}
+          onStop={stopAnalysis}
+        />
+
         {error && (
-          <Alert variant="destructive">
-            <CircleHelp />
+          <Alert variant="destructive" className="shrink-0">
+            <AlertCircle />
             <AlertTitle>Chưa thể hoàn tất thao tác</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
+            <AlertAction>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Đóng thông báo lỗi"
+                onClick={() => setError(null)}
+              >
+                <X />
+              </Button>
+            </AlertAction>
           </Alert>
         )}
 
-        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="space-y-5">
-            <Card>
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <Video className="size-4 text-teal-700" /> Khung hình giám
-                    sát
-                  </CardTitle>
-                  <CardDescription className="mt-1.5 max-w-lg truncate">
-                    {source === "camera"
-                      ? "Nguồn camera RTSP"
-                      : (file?.name ?? "Chưa chọn nguồn dữ liệu")}
-                  </CardDescription>
-                </div>
-                <Badge
-                  variant={running ? "default" : "secondary"}
-                  className={running ? "bg-teal-700" : ""}
-                >
-                  {running
-                    ? "Đang phân tích"
-                    : isPending
-                      ? "Đang xử lý…"
-                      : sessionId
-                        ? "Tạm dừng / Xem trước"
-                        : result?.done
-                          ? "Đã hoàn tất"
-                          : "Chờ nguồn dữ liệu"}
-                </Badge>
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[276px_minmax(0,1fr)_268px] xl:grid-cols-[296px_minmax(0,1fr)_288px]">
+          <aside
+            className="order-2 min-h-0 lg:order-1"
+            aria-label="Thống kê phương tiện"
+          >
+            <VehicleStatsPanel counts={counts} uniqueMode={uniqueMode} />
+          </aside>
+
+          <section
+            className="order-1 flex min-h-0 flex-col lg:order-2"
+            aria-label="Khung hình giám sát"
+          >
+            <Card
+              size="sm"
+              className="flex h-full min-h-0 flex-col [--card-spacing:--spacing(3)]"
+            >
+              <CardHeader className="border-b">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <Video className="size-4 text-primary" />
+                  Khung hình giám sát
+                </CardTitle>
+                <CardDescription className="truncate text-xs">
+                  {source === "camera"
+                    ? cameraUrl.trim() || "Nguồn camera RTSP"
+                    : (file?.name ?? "Chưa chọn nguồn dữ liệu")}
+                </CardDescription>
+                <CardAction>
+                  <Badge variant={running ? "default" : "secondary"}>
+                    {statusLabel}
+                  </Badge>
+                </CardAction>
               </CardHeader>
-              <CardContent className="space-y-4">
+
+              <CardContent className="flex min-h-0 flex-1 flex-col gap-3">
                 <FrameCanvas
                   image={image}
                   roi={roi}
+                  source={source}
                   disabled={locked}
                   onROIChange={changeROI}
+                  onPickFile={
+                    source !== "camera"
+                      ? () => fileInputRef.current?.click()
+                      : undefined
+                  }
                 />
-                {source === "video" && result && (
-                  <div className="space-y-2">
-                    <Progress
-                      value={progress}
-                      aria-label="Tiến độ xử lý video"
-                    />
-                    <div className="flex justify-between text-xs text-muted-foreground">
-                      <span>
-                        Frame {result.frame_index} /{" "}
-                        {result.total_frames || "—"}
-                      </span>
-                      <span>{progress.toFixed(0)}%</span>
-                    </div>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-2">
-                    <span className="size-2 rounded-sm bg-teal-400" />
+              </CardContent>
+
+              <CardFooter className="flex flex-wrap items-center justify-between gap-3 border-t text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant="outline"
+                    className={
+                      roi
+                        ? "border-primary/30 bg-accent text-accent-foreground"
+                        : undefined
+                    }
+                  >
                     {roi
-                      ? `ROI: (${(roi.x1 * 100).toFixed(0)}%, ${(roi.y1 * 100).toFixed(0)}%) → (${(roi.x2 * 100).toFixed(0)}%, ${(roi.y2 * 100).toFixed(0)}%)`
-                      : "Vùng đếm: toàn bộ khung hình"}
-                  </span>
+                      ? `ROI (${(roi.x1 * 100).toFixed(0)}%, ${(roi.y1 * 100).toFixed(0)}%) – (${(roi.x2 * 100).toFixed(0)}%, ${(roi.y2 * 100).toFixed(0)}%)`
+                      : "Vùng đếm: toàn khung hình"}
+                  </Badge>
                   <Tooltip>
                     <TooltipTrigger
                       render={
                         <Button
                           variant="ghost"
-                          size="sm"
+                          size="xs"
                           disabled={!roi || locked}
                           onClick={() => changeROI(null)}
                         />
                       }
                     >
-                      <X /> Xóa ROI
+                      <X data-icon="inline-start" />
+                      Xóa ROI
                     </TooltipTrigger>
-                    <TooltipContent>Đếm trên toàn khung hình</TooltipContent>
+                    <TooltipContent>
+                      Đặt lại vùng đếm về toàn bộ khung hình
+                    </TooltipContent>
                   </Tooltip>
                 </div>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {running
-                    ? "Tạm dừng để vẽ lại ROI hoặc thay đổi tracking."
-                    : "Kéo chuột theo hướng bất kỳ để vẽ ROI. Đổi ROI hoặc tracking sẽ bắt đầu lại bộ đếm."}
-                </p>
-              </CardContent>
-            </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Nguồn dữ liệu & điều khiển</CardTitle>
-                <CardDescription>
-                  Chọn một nguồn, đặt vùng đếm và bắt đầu phân tích.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                <Tabs value={source} onValueChange={changeSource}>
-                  <TabsList className="mb-4 w-full sm:w-auto">
-                    <TabsTrigger value="image" disabled={locked || !!sessionId}>
-                      <ImagePlus /> Upload Ảnh
-                    </TabsTrigger>
-                    <TabsTrigger value="video" disabled={locked || !!sessionId}>
-                      <Video /> Upload Video
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="camera"
-                      disabled={locked || !!sessionId}
-                    >
-                      <Camera /> Camera RTSP
-                    </TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="image">
-                    <Label htmlFor="image-file">Ảnh giao thông</Label>
-                    <Input
-                      id="image-file"
-                      className="mt-2"
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      disabled={locked || !!sessionId}
-                      onChange={(event) => chooseFile(event.target.files?.[0])}
+                {source === "video" && result ? (
+                  <div className="flex min-w-44 items-center gap-2.5">
+                    <Progress
+                      value={progress}
+                      aria-label="Tiến độ xử lý video"
+                      className="w-28 gap-0 [&_[data-slot=progress-track]]:h-1.5"
                     />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      JPG, PNG, WebP · Tối đa 50 MB · Đếm xe hiện diện trong ảnh
-                    </p>
-                  </TabsContent>
-                  <TabsContent value="video">
-                    <Label htmlFor="video-file">Video giao thông</Label>
-                    <Input
-                      id="video-file"
-                      className="mt-2"
-                      type="file"
-                      accept="video/mp4,video/webm,video/quicktime,video/x-msvideo"
-                      disabled={locked || !!sessionId}
-                      onChange={(event) => chooseFile(event.target.files?.[0])}
-                    />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      MP4, WebM, MOV, AVI · Tối đa 50 MB · Xử lý lần lượt từng
-                      frame
-                    </p>
-                  </TabsContent>
-                  <TabsContent value="camera">
-                    <Label htmlFor="camera-url">URL Camera RTSP</Label>
-                    <Input
-                      id="camera-url"
-                      className="mt-2"
-                      placeholder="rtsp://192.168.1.10:554/stream"
-                      value={cameraUrl}
-                      disabled={locked || !!sessionId}
-                      onChange={(event) => setCameraUrl(event.target.value)}
-                      autoComplete="off"
-                    />
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Kết nối để xem trước, vẽ ROI, sau đó nhấn Bắt đầu.
-                    </p>
-                  </TabsContent>
-                </Tabs>
-                <Separator />
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <Switch
-                      id="tracking"
-                      checked={tracking}
-                      disabled={locked || source === "image"}
-                      onCheckedChange={(checked) => {
-                        setTracking(checked);
-                        setResult((previous) =>
-                          previous
-                            ? { ...previous, counts: EMPTY_COUNTS }
-                            : null,
-                        );
-                      }}
-                    />
-                    <div>
-                      <Label htmlFor="tracking">Tracking với ByteTrack</Label>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {source === "image"
-                          ? "Áp dụng cho video và camera"
-                          : tracking
-                            ? "Gán ID · Mỗi xe chỉ đếm một lần"
-                            : "Đếm xe hiện diện ở frame hiện tại"}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    {sessionId && (
-                      <Button
-                        variant="outline"
-                        disabled={isPending}
-                        onClick={stopAnalysis}
-                      >
-                        <Square /> Kết thúc
-                      </Button>
-                    )}
-                    {running ? (
-                      <Button
-                        variant="secondary"
-                        onClick={() => setRunning(false)}
-                      >
-                        <Pause /> Tạm dừng
-                      </Button>
-                    ) : (
-                      <Button
-                        className="bg-teal-700 text-white hover:bg-teal-800"
-                        disabled={!canStart || isPending || framePending}
-                        onClick={startAnalysis}
-                      >
-                        {isPending || framePending ? (
-                          <Loader2 className="animate-spin" />
-                        ) : result?.done ? (
-                          <RotateCcw />
-                        ) : (
-                          <Play />
-                        )}
-                        {isPending || framePending
-                          ? "Đang xử lý…"
-                          : sessionId
-                            ? "Bắt đầu / Tiếp tục"
-                            : source === "camera"
-                              ? "Kết nối camera"
-                              : result?.done
-                                ? "Phân tích lại"
-                                : "Bắt đầu phân tích"}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <aside
-            className="space-y-5"
-            aria-label="Thống kê phương tiện và thông số mô hình"
-          >
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                  Thống kê phương tiện{" "}
-                  <Activity className="size-4 text-muted-foreground" />
-                </CardTitle>
-                <CardDescription>
-                  {uniqueMode
-                    ? "Số xe đã đi qua vùng đếm"
-                    : "Số xe hiện diện trong vùng đếm"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="mb-5 rounded-xl bg-teal-50 p-4">
-                  <p className="text-xs font-medium text-teal-800">
-                    TỔNG PHƯƠNG TIỆN
-                  </p>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <strong className="text-4xl font-semibold tabular-nums tracking-tight text-teal-950">
-                      {total}
-                    </strong>
-                    <span className="text-sm text-teal-700">xe</span>
-                  </div>
-                </div>
-                <div className="space-y-4">
-                  {vehicles.map(
-                    ({ key, label, icon: Icon, color, classId }) => (
-                      <div key={key} className="flex items-center gap-3">
-                        <span className={`rounded-lg p-2 ${color}`}>
-                          <Icon className="size-5" />
-                        </span>
-                        <div className="flex-1">
-                          <p className="text-sm font-medium">{label}</p>
-                          <p className="text-[11px] text-muted-foreground">
-                            COCO class {classId}
-                          </p>
-                        </div>
-                        <strong className="text-xl font-semibold tabular-nums">
-                          {counts[key]}
-                        </strong>
-                      </div>
-                    ),
-                  )}
-                </div>
-                <Separator className="my-5" />
-                <p className="flex gap-2 text-xs leading-5 text-muted-foreground">
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-teal-600" />
-                  {uniqueMode
-                    ? "Một ID chỉ được cộng một lần, kể cả khi xe đi vào ROI nhiều lần."
-                    : "Không cộng dồn qua các frame khi tắt tracking."}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Cpu className="size-4" /> Thông số mô hình
-                </CardTitle>
-                <CardDescription>Dữ liệu thực từ AI Service</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                {[
-                  ["Mô hình", model?.name ?? "—"],
-                  [
-                    "Số tham số",
-                    model
-                      ? `${(model.parameters / 1_000_000).toFixed(2)} M`
-                      : "—",
-                  ],
-                  ["Thiết bị", model?.device.toUpperCase() ?? "—"],
-                  ["Đầu vào YOLO", model ? `${model.input_size} px` : "—"],
-                  [
-                    "Ngưỡng tin cậy",
-                    model ? `${model.confidence * 100}%` : "—",
-                  ],
-                  [
-                    "Tracker",
-                    source !== "image" && tracking ? "ByteTrack" : "Tắt",
-                  ],
-                  [
-                    "Độ phân giải",
-                    result ? `${result.width} × ${result.height}` : "—",
-                  ],
-                  [
-                    "Thời gian YOLO",
-                    result?.inference_ms
-                      ? `${result.inference_ms.toFixed(1)} ms`
-                      : "—",
-                  ],
-                  [
-                    "Tốc độ xử lý AI",
-                    result?.processing_fps
-                      ? `${result.processing_fps.toFixed(1)} FPS`
-                      : "—",
-                  ],
-                  [
-                    "FPS nguồn",
-                    result?.source_fps ? result.source_fps.toFixed(1) : "—",
-                  ],
-                  [
-                    "Xe nhận diện / frame",
-                    result ? String(result.detections) : "—",
-                  ],
-                ].map(([label, value]) => (
-                  <div key={label} className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">{label}</span>
-                    <span className="text-right font-medium tabular-nums">
-                      {value}
+                    <span className="whitespace-nowrap tabular-nums">
+                      {result.frame_index}/{result.total_frames || "—"} (
+                      {progress.toFixed(0)}%)
                     </span>
                   </div>
-                ))}
-                <Separator />
-                <p className="text-xs leading-5 text-muted-foreground">
-                  FPS AI là tốc độ xử lý frame, không phải tốc độ phát video
-                  trên trình duyệt.
-                </p>
-              </CardContent>
+                ) : (
+                  <span className="truncate">
+                    {running
+                      ? "Tạm dừng để chỉnh lại ROI hoặc ByteTrack"
+                      : "Kéo chuột trên khung hình để vẽ vùng đếm ROI"}
+                  </span>
+                )}
+              </CardFooter>
             </Card>
-            <p className="flex items-start gap-2 px-1 text-xs leading-5 text-muted-foreground">
-              <ArrowUpRight className="mt-0.5 size-4 shrink-0" />
-              Next.js Server Actions → FastAPI → YOLOv8 + ByteTrack
-            </p>
+          </section>
+
+          <aside
+            className="order-3 min-h-0"
+            aria-label="Thông số mô hình"
+          >
+            <ModelSpecsPanel
+              model={model}
+              result={result}
+              connected={connected}
+              source={source}
+              tracking={tracking}
+            />
           </aside>
         </div>
-        <footer className="pb-2 text-center text-xs text-muted-foreground">
-          Traffic Vision · Đồ án ứng dụng YOLOv8 trong phân tích giao thông
-        </footer>
+
+        <RecordsPanel records={records} onClear={clearRunRecords} />
       </main>
     </div>
   );

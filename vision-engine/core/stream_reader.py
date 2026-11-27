@@ -15,7 +15,7 @@ import numpy as np
 
 from config import CHUNK_FRAMES, MAX_SESSIONS, MAX_UPLOAD, SESSION_TTL, UPLOAD_DIR
 from core import ProcessingError
-from core.detector import analyze_frame, encode_frame, model_info, processing_lock, resize_frame
+from core.detector import analyze_frames, encode_frame, get_model_info, processing_lock, resize_frame
 from core.tracker import AnalysisOptions, VehicleTracker, empty_counts
 
 
@@ -28,9 +28,9 @@ class VideoSession:
     tracker: VehicleTracker = field(default_factory=VehicleTracker)
     frame_index: int = 0
     total_frames: int = 0
+    max_frames: int = 0
     source_fps: float = 0
     pending_frame: np.ndarray | None = None
-    last_result: dict = field(default_factory=dict)
     last_access: float = field(default_factory=time.monotonic)
 
 
@@ -71,7 +71,13 @@ async def cleanup_loop():
         await asyncio.to_thread(cleanup_expired_sessions)
 
 
-def open_session(capture, options: AnalysisOptions, temp_path=None, camera=False):
+def open_session(
+    capture,
+    options: AnalysisOptions,
+    temp_path=None,
+    camera=False,
+    max_duration_sec: float | None = None,
+):
     """Tạo phiên và trả ảnh xem trước; gọi khi đã giữ processing_lock."""
     try:
         if len(sessions) >= MAX_SESSIONS:
@@ -82,23 +88,36 @@ def open_session(capture, options: AnalysisOptions, temp_path=None, camera=False
 
         fps = capture.get(cv2.CAP_PROP_FPS)
         total = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+        source_fps = fps if math.isfinite(fps) and fps > 0 else 0
+        raw_total = int(total) if not camera and math.isfinite(total) and total > 0 else 0
+
+        max_frames = 0
+        if not camera and max_duration_sec is not None and max_duration_sec > 0 and source_fps > 0:
+            max_frames = max(1, round(max_duration_sec * source_fps))
+
+        if raw_total > 0 and max_frames > 0:
+            effective_total = min(raw_total, max_frames)
+        else:
+            effective_total = max_frames or raw_total
+
         session = VideoSession(
             capture=capture, options=options, camera=camera, temp_path=temp_path,
-            source_fps=fps if math.isfinite(fps) and fps > 0 else 0,
-            total_frames=int(total) if not camera and math.isfinite(total) and total > 0 else 0,
+            source_fps=source_fps,
+            total_frames=effective_total,
+            max_frames=max_frames,
             pending_frame=frame,
         )
         session_id = uuid4().hex
         preview = resize_frame(frame)
-        session.last_result = {
+        preview_result = {
             "session_id": session_id, "image": encode_frame(preview), "counts": empty_counts(),
             "count_mode": "unique" if options.tracking else "snapshot", "tracking": options.tracking,
             "done": False, "frame_index": 0, "total_frames": session.total_frames,
             "source_fps": session.source_fps, "width": preview.shape[1], "height": preview.shape[0],
-            "detections": 0, "inference_ms": 0, "processing_fps": 0, "model": model_info,
+            "detections": 0, "inference_ms": 0, "processing_fps": 0, "model": get_model_info(),
         }
         sessions[session_id] = session
-        return session.last_result
+        return preview_result
     except Exception:
         # Kể cả lỗi lúc tạo ảnh xem trước, phải giải phóng capture / video tạm.
         capture.release()
@@ -107,10 +126,17 @@ def open_session(capture, options: AnalysisOptions, temp_path=None, camera=False
         raise
 
 
-def open_video(source: BinaryIO, filename: str, options: AnalysisOptions):
+def open_video(
+    source: BinaryIO,
+    filename: str,
+    options: AnalysisOptions,
+    max_duration_sec: float | None = None,
+):
     suffix = Path(filename).suffix.lower()
     if suffix not in {".mp4", ".webm", ".mov", ".avi"}:
         raise ProcessingError("Chỉ hỗ trợ video MP4, WebM, MOV hoặc AVI.")
+    if max_duration_sec is not None and (not math.isfinite(max_duration_sec) or max_duration_sec < 0):
+        raise ProcessingError("Thời gian chạy video không hợp lệ.")
     UPLOAD_DIR.mkdir(exist_ok=True)
     temp_path = None
     try:
@@ -124,7 +150,12 @@ def open_video(source: BinaryIO, filename: str, options: AnalysisOptions):
                     raise ProcessingError("Video vượt quá 50 MB.", 413)
                 destination.write(chunk)
         with processing_lock:
-            return open_session(cv2.VideoCapture(str(temp_path)), options, temp_path=temp_path)
+            return open_session(
+                cv2.VideoCapture(str(temp_path)),
+                options,
+                temp_path=temp_path,
+                max_duration_sec=max_duration_sec,
+            )
     except Exception:
         if temp_path:
             temp_path.unlink(missing_ok=True)
@@ -156,37 +187,50 @@ def next_frames(session_id: str, options: AnalysisOptions):
             # Đổi ROI / tracking: tạo bộ đếm mới nhưng giữ vị trí video hiện tại.
             session.options = options
             session.tracker = VehicleTracker()
-            session.last_result = {
-                **session.last_result, "counts": empty_counts(),
-                "tracking": options.tracking,
-                "count_mode": "unique" if options.tracking else "snapshot",
-            }
-
-        done = False
         try:
-            for _ in range(CHUNK_FRAMES):
-                if session.pending_frame is not None:
-                    frame = session.pending_frame
-                    session.pending_frame = None
-                    ok = True
-                else:
+            frames = []
+            # Video đọc theo nhóm. Camera trả ngay frame vừa nhận để giảm độ trễ.
+            limit = 1 if session.camera else CHUNK_FRAMES
+            if session.max_frames > 0:
+                remaining = max(0, session.max_frames - session.frame_index)
+                limit = min(limit, remaining)
+
+            while len(frames) < limit:
+                frame = session.pending_frame
+                session.pending_frame = None
+                if frame is None:
                     ok, frame = session.capture.read()
-                if not ok:
-                    if session.camera:
-                        raise ProcessingError("Mất kết nối camera. Hãy kết nối lại.", 502)
-                    done = True
-                    break
-                result = analyze_frame(frame, options, session.tracker)
+                    if not ok:
+                        if session.camera:
+                            raise ProcessingError("Mất kết nối camera. Hãy kết nối lại.", 502)
+                        break
+                frames.append(frame)
+
+            if not frames:
+                close_session(session_id)
+                raise ProcessingError("Video đã kết thúc.", 410)
+
+            reached_limit = (
+                session.max_frames > 0
+                and (session.frame_index + len(frames)) >= session.max_frames
+            )
+            # Đọc trước một frame để nhận ra EOF kể cả khi nhóm cuối vừa đủ 4 frame.
+            done = reached_limit or len(frames) < limit
+            if not session.camera and not done:
+                ok, session.pending_frame = session.capture.read()
+                done = not ok
+            results = analyze_frames(frames, options, session.tracker)
+            for result in results:
                 session.frame_index += 1
-                session.last_result = {
-                    **result, "session_id": session_id, "done": False,
+                result.update({
+                    "session_id": session_id, "done": False,
                     "frame_index": session.frame_index, "total_frames": session.total_frames,
                     "source_fps": session.source_fps,
-                }
-            response = {**session.last_result, "done": done}
+                })
+            # Giữ frame cuối ở vị trí cũ trong JSON và gửi kèm các frame trước đó.
             if done:
                 close_session(session_id)
-            return response
+            return {**results[-1], "done": done, "earlier_frames": results[:-1]}
         except Exception:
             close_session(session_id)
             raise

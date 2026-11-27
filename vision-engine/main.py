@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from config import MAX_UPLOAD
 from core import ProcessingError, detector, stream_reader
@@ -15,6 +15,10 @@ from core.tracker import AnalysisOptions, ROI
 
 class CameraRequest(AnalysisOptions):
     url: str = Field(min_length=8, max_length=2048)
+
+
+class ModelSwitchRequest(BaseModel):
+    model_id: str = Field(min_length=2, max_length=64)
 
 
 @asynccontextmanager
@@ -49,12 +53,18 @@ def parse_roi(raw: str):
 
 @app.get("/")
 def read_root():
-    return {"status": "AI Service is running", "model": "YOLOv8n loaded"}
+    info = detector.get_model_info()
+    return {"status": "AI Service is running", "model": f"{info.get('name', 'YOLO')} loaded"}
 
 
 @app.get("/health")
 def health():
-    return detector.model_info
+    return detector.get_model_info()
+
+
+@app.post("/model")
+def switch_model(body: ModelSwitchRequest):
+    return detector.switch_model(body.model_id)
 
 
 @app.post("/process-image")
@@ -68,11 +78,19 @@ def process_image(file: UploadFile = File(...), roi: str = Form("null")):
 
 @app.post("/sessions/video")
 def open_video(
-    file: UploadFile = File(...), roi: str = Form("null"), tracking: bool = Form(True)
+    file: UploadFile = File(...),
+    roi: str = Form("null"),
+    tracking: bool = Form(True),
+    max_duration_sec: float | None = Form(None),
 ):
     try:
         options = AnalysisOptions(roi=parse_roi(roi), tracking=tracking)
-        return stream_reader.open_video(file.file, file.filename or "video.mp4", options)
+        return stream_reader.open_video(
+            file.file,
+            file.filename or "video.mp4",
+            options,
+            max_duration_sec=max_duration_sec,
+        )
     finally:
         file.file.close()
 

@@ -6,6 +6,7 @@ import {
   type AnalysisOptions,
   type AnalysisResult,
   type ModelInfo,
+  type VideoChunk,
 } from "@/lib/traffic";
 
 // Chỉ server đọc biến này. Không dùng NEXT_PUBLIC_ vì client không gọi Python.
@@ -101,6 +102,23 @@ export async function getServiceStatusAction(): Promise<
   return callAI<ModelInfo>("/health");
 }
 
+export async function switchModelAction(
+  modelId: string,
+): Promise<ActionResult<ModelInfo>> {
+  try {
+    if (typeof modelId !== "string" || !/^[a-z0-9_-]{2,64}$/i.test(modelId)) {
+      throw new Error("Mã mô hình YOLO không hợp lệ.");
+    }
+    return await callAI<ModelInfo>("/model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model_id: modelId }),
+    });
+  } catch (cause) {
+    return failure(cause);
+  }
+}
+
 export async function processImageAction(
   form: FormData,
 ): Promise<ActionResult<AnalysisResult>> {
@@ -126,7 +144,11 @@ export async function openSourceAction(
     if (form.get("source") === "camera") {
       const url = String(form.get("url") ?? "").trim();
       const parsed = URL.canParse(url) ? new URL(url) : null;
-      if (!parsed || !["rtsp:", "rtsps:"].includes(parsed.protocol) || !parsed.hostname)
+      if (
+        !parsed ||
+        !["rtsp:", "rtsps:"].includes(parsed.protocol) ||
+        !parsed.hostname
+      )
         throw new Error("Vui lòng nhập URL rtsp:// hoặc rtsps:// hợp lệ.");
       return await callAI<AnalysisResult>("/sessions/camera", {
         method: "POST",
@@ -141,6 +163,13 @@ export async function openSourceAction(
     body.set("file", readFile(form, "video"));
     body.set("roi", JSON.stringify(options.roi));
     body.set("tracking", String(options.tracking));
+    const rawLimit = form.get("max_duration_sec");
+    if (rawLimit !== null && String(rawLimit).trim() !== "") {
+      const limitSec = Number(rawLimit);
+      if (!Number.isFinite(limitSec) || limitSec < 0)
+        throw new Error("Thời gian chạy video không hợp lệ.");
+      if (limitSec > 0) body.set("max_duration_sec", String(limitSec));
+    }
     return await callAI<AnalysisResult>("/sessions/video", {
       method: "POST",
       body,
@@ -153,11 +182,11 @@ export async function openSourceAction(
 export async function processVideoChunkAction(
   id: string,
   options: AnalysisOptions,
-): Promise<ActionResult<AnalysisResult>> {
+): Promise<ActionResult<VideoChunk>> {
   try {
     checkSessionId(id);
     checkOptions(options);
-    return await callAI<AnalysisResult>(`/sessions/${id}/next`, {
+    return await callAI<VideoChunk>(`/sessions/${id}/next`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
