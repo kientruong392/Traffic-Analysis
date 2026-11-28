@@ -201,8 +201,8 @@ Traffic-Analysis/
 ### 4.1. Frontend & BFF (`traffic-analysis-app`)
 | Công nghệ | Phiên bản | Vai trò trong dự án |
 | :--- | :---: | :--- |
-| **Next.js** | `16.4.3` | Framework full-stack (App Router, Turbopack, Server Actions, Cache Components). |
-| **React & React DOM** | `19.3.0` | Thư viện UI, sử dụng `useTransition`, `startTransition`, `useSyncExternalStore`. |
+| **Next.js** | `16.4.6` | Framework full-stack (App Router, Turbopack, Server Actions, Cache Components). |
+| **React & React DOM** | `19.3.1` | Thư viện UI, sử dụng `useTransition`, `startTransition`, `useSyncExternalStore`. |
 | **React Compiler** | `1.0.0` | Tự động memo hóa component/biểu thức (`babel-plugin-react-compiler`). |
 | **TypeScript** | `5.x` | Kiểm tra kiểu tĩnh cho toàn bộ giao tiếp client ↔ Server Actions ↔ JSON từ Vision Engine. |
 | **Tailwind CSS** | `4.x` | Utility-first CSS với `@theme inline` và biến màu không gian **OKLCH**. |
