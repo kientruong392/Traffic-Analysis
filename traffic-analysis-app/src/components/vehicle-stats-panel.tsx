@@ -33,8 +33,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import type { VehicleCounts } from "@/lib/traffic";
 
-// Màu swatch khớp chính xác với bảng COLORS (quy đổi BGR -> RGB Hex) trong vision-engine/config.py.
-const VEHICLES = [
+// Màu swatch khớp chính xác với bảng VEHICLE_COLORS (BGR -> RGB Hex) trong vision-engine/config.py.
+const BASE_VEHICLES = [
   { key: "bicycle", label: "Xe đạp", icon: Bike, tag: "#1", swatch: "#E664B4" },
   { key: "car", label: "Ô tô", icon: Car, tag: "#2", swatch: "#3C8CEB" },
   {
@@ -46,6 +46,9 @@ const VEHICLES = [
   },
   { key: "bus", label: "Xe buýt", icon: Bus, tag: "#5", swatch: "#F0B428" },
   { key: "truck", label: "Xe tải", icon: Truck, tag: "#7", swatch: "#A078DC" },
+] as const;
+
+const EXTRA_VEHICLES = [
   {
     key: "ambulance",
     label: "Cứu thương",
@@ -72,10 +75,17 @@ const VEHICLES = [
 type Props = {
   counts: VehicleCounts;
   uniqueMode: boolean;
+  showExtra: boolean;
 };
 
-export function VehicleStatsPanel({ counts, uniqueMode }: Props) {
-  const total = VEHICLES.reduce((sum, item) => sum + (counts[item.key] ?? 0), 0);
+export function VehicleStatsPanel({ counts, uniqueMode, showExtra }: Props) {
+  const displayedVehicles = showExtra
+    ? [...BASE_VEHICLES, ...EXTRA_VEHICLES]
+    : BASE_VEHICLES;
+  const total = displayedVehicles.reduce(
+    (sum, item) => sum + (counts[item.key] ?? 0),
+    0,
+  );
 
   return (
     <Card
@@ -127,7 +137,7 @@ export function VehicleStatsPanel({ counts, uniqueMode }: Props) {
 
         <ScrollArea className="min-h-0 flex-1">
           <ItemGroup className="gap-1.5 pr-1">
-            {VEHICLES.map(({ key, label, icon: Icon, tag, swatch }) => {
+            {displayedVehicles.map(({ key, label, icon: Icon, tag, swatch }) => {
               const count = counts[key] ?? 0;
               const share = total > 0 ? Math.round((count / total) * 100) : 0;
 

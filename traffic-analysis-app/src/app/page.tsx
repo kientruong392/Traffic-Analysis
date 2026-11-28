@@ -176,6 +176,7 @@ export default function Home() {
       sourceName: metrics.sourceName,
       modelId: frameModel?.id ?? frameModel?.name ?? "unknown",
       modelName: frameModel?.name ?? "YOLO",
+      extra: !!frameModel?.extra,
       parametersM: frameModel ? frameModel.parameters / 1_000_000 : null,
       device: frameModel ? frameModel.device.toUpperCase() : "—",
       inputSize: frameModel?.input_size ?? null,
@@ -312,6 +313,7 @@ export default function Home() {
       if (!response.success) throw new Error(response.error);
       setModel(response.data);
       setConnected(true);
+      setResult(null);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -466,6 +468,7 @@ export default function Home() {
             sourceName,
             modelId: response.data.model.id ?? response.data.model.name,
             modelName: response.data.model.name,
+            extra: !!response.data.model.extra,
             parametersM: response.data.model.parameters / 1_000_000,
             device: response.data.model.device.toUpperCase(),
             inputSize: response.data.model.input_size,
@@ -532,6 +535,7 @@ export default function Home() {
       (item) => item.name.toLowerCase() === model?.name.toLowerCase(),
     )?.id ??
     "yolov8n";
+  const isExtraModel = model?.extra ?? activeModelId === "yolo11n_extra";
 
   const statusLabel = running
     ? "Đang phân tích"
@@ -614,7 +618,11 @@ export default function Home() {
             className="order-2 min-h-0 lg:order-1"
             aria-label="Thống kê phương tiện"
           >
-            <VehicleStatsPanel counts={counts} uniqueMode={uniqueMode} />
+            <VehicleStatsPanel
+              counts={counts}
+              uniqueMode={uniqueMode}
+              showExtra={isExtraModel}
+            />
           </aside>
 
           <section
@@ -733,7 +741,11 @@ export default function Home() {
         className="mx-auto w-full max-w-[1680px] px-2.5 pb-6 md:px-3"
         aria-label="Lịch sử so sánh hiệu năng"
       >
-        <RecordsPanel records={records} onClear={clearRunRecords} />
+        <RecordsPanel
+          records={records}
+          showExtra={isExtraModel}
+          onClear={clearRunRecords}
+        />
       </section>
     </div>
   );

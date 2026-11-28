@@ -25,17 +25,18 @@
 **Traffic Vision** là ứng dụng web phân tích lưu lượng giao thông theo thời gian gần thực (near real-time), ứng dụng các mô hình học sâu thuộc họ **YOLO (You Only Look Once)** kết hợp thuật toán theo dõi đa đối tượng **ByteTrack**.
 
 ### Các chức năng chính
-- **Nhận diện & phân loại 8 nhóm phương tiện giao thông** (5 lớp COCO gốc + 3 lớp mở rộng tự huấn luyện từ Open Images V7):
-  | Mã nội bộ | Nguồn nhãn | Tên tiếng Anh | Tên hiển thị | Màu khung vẽ OpenCV (BGR) |
-  | :---: | :--- | :--- | :--- | :--- |
-  | `1` | COCO | `bicycle` | Xe đạp | `(180, 100, 230)` |
-  | `2` | COCO | `car` | Ô tô | `(235, 140, 60)` |
-  | `3` | COCO | `motorcycle` | Xe máy | `(170, 190, 30)` |
-  | `5` | COCO | `bus` | Xe buýt | `(40, 180, 240)` |
-  | `7` | COCO | `truck` | Xe tải | `(220, 120, 160)` |
-  | `101` | Extra (`0`) | `ambulance` | Cứu thương | `(60, 60, 245)` |
-  | `102` | Extra (`1`) | `van` | Xe van | `(90, 200, 120)` |
-  | `103` | Extra (`2`) | `taxi` | Taxi | `(30, 220, 255)` |
+- **Nhận diện & phân loại phương tiện giao thông (5 lớp COCO gốc hoặc 8 lớp với `YOLO11n Extra`):**
+  - 3 mô hình COCO gốc (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) nhận diện 5 lớp cơ bản; khi chuyển sang **`YOLO11n Extra`** (1 mô hình duy nhất tự huấn luyện trên Open Images V7), hệ thống mở rộng thêm 3 lớp (`Cứu thương`, `Xe van`, `Taxi`) mà không làm giảm FPS:
+  | Loại xe | Tên tiếng Anh | Mã COCO (5 lớp) | Mã `YOLO11n Extra` (8 lớp) | Màu khung vẽ OpenCV (BGR) |
+  | :--- | :--- | :---: | :---: | :--- |
+  | Xe đạp | `bicycle` | `1` | `0` | `(180, 100, 230)` |
+  | Ô tô | `car` | `2` | `1` | `(235, 140, 60)` |
+  | Xe máy | `motorcycle` | `3` | `2` | `(170, 190, 30)` |
+  | Xe buýt | `bus` | `5` | `3` | `(40, 180, 240)` |
+  | Xe tải | `truck` | `7` | `4` | `(220, 120, 160)` |
+  | Cứu thương | `ambulance` | — | `5` | `(60, 60, 245)` |
+  | Xe van | `van` | — | `6` | `(90, 200, 120)` |
+  | Taxi | `taxi` | — | `7` | `(30, 220, 255)` |
 - **Hỗ trợ 3 nguồn dữ liệu đầu vào:**
   1. **Ảnh tĩnh** (`JPG`, `PNG`, `WebP`, tối đa 50 MB).
   2. **Video tải lên** (`MP4`, `WebM`, `MOV`, `AVI`, tối đa 50 MB), có thể **đặt giới hạn thời lượng chạy (Phút : Giây)** để chuẩn hóa đoạn trích thử nghiệm.
@@ -231,12 +232,10 @@ Traffic-Analysis/
   - `imgsz = 640` (ảnh đầu vào được letterbox về cạnh 640 px trong YOLO).
   - `conf = 0.25` (loại bỏ các dự đoán có độ tin cậy dưới 25%).
   - `classes = [1, 2, 3, 5, 7]` (chỉ giữ lại 5 lớp phương tiện giao thông, bỏ qua người đi bộ, đèn giao thông…).
-- **Cơ chế Warm-up:** Ngay khi khởi động hoặc sau khi chuyển model, `_load_model()` chạy trước 1 lần `predict()` trên khung hình đen `640×640` (cho model gốc) và `416×416` (cho model phụ `+3 xe`). Bước này ép PyTorch/CUDA/CPU khởi tạo kernel và bộ đệm nhớ trước, tránh tình trạng frame đầu tiên có `inference_ms` cao bất thường làm sai lệch kết quả so sánh.
-- **Tối ưu chạy cặp mô hình gốc + mô hình phụ `+3 xe` (Cách A — không làm tụt ×2 FPS):**
-  - Mỗi dòng YOLO (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) được ghép cặp với trọng số mở rộng tương ứng (`*_3extra.pt`, nhận diện `Ambulance`, `Van`, `Taxi`).
-  - Với **Video / Camera bật ByteTrack**, model gốc chạy mọi frame ở `640px` để giữ quỹ đạo ByteTrack mượt; model phụ chỉ chạy ở **`416px`** theo chu kỳ **`1/4` frame** (`EXTRA_FRAME_STRIDE = 4`, giảm gần 90% chi phí tính toán phụ).
-  - Khi box từ model phụ chồng khớp với box `car/bus/truck` của COCO (`IoU >= 0.45`), hệ thống **ghim nhãn vào `track_overrides[track_id]`** cho toàn bộ các frame sau, đồng thời **di chuyển bộ đếm hồi tố (`counted_classes`)** nếu xe đã từng được đếm trước đó là `car/bus/truck` — đảm bảo không bao giờ đếm trùng 1 xe thành 2 lần.
-  - Với **Ảnh tĩnh** hoặc chế độ tắt tracking, cả 2 model đều chạy để ghép IoU chính xác trên từng khung hình.
+- **Cơ chế Warm-up & Chạy đơn mô hình (Single-Model Pipeline):**
+  - Ngay khi khởi động hoặc sau khi chuyển model, `_load_model()` chạy trước 1 lần `predict()` trên khung hình đen `640×640` để ép PyTorch/CUDA/CPU khởi tạo kernel trước.
+  - Cả 3 model COCO 5 lớp (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) và model mở rộng 8 lớp (`YOLO11n Extra` — `yolo11n_extra.pt`) đều chạy **1 mô hình duy nhất** ở `640px` với `agnostic_nms=True`, không bị tụt FPS và không cần luật ghi đè giữa 2 model.
+  - Trong `tracker.py`, mỗi `track_id` dùng **bỏ phiếu lớp theo trọng số độ tin cậy (`track_class_votes`)** để chống nhảy nhãn giữa các frame nhiễu, đồng thời vẽ nhãn nền đặc tự tránh đè nhau (`_draw_label` + `_place_label_rect`).
 
 ### 5.2. Theo dõi đa đối tượng bằng ByteTrack (`BYTETracker`)
 - **Vấn đề nếu không có tracker:** Nếu chỉ dùng YOLO trên từng frame độc lập, một chiếc ô tô xuất hiện trong 60 frame sẽ bị đếm thành 60 lần.

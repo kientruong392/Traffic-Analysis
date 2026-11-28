@@ -55,9 +55,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# YOLO model weights (bỏ qua trọng số COCO gốc tự tải; giữ lại 3 trọng số mở rộng tự train)
+# YOLO model weights (bỏ qua trọng số COCO gốc tự tải; giữ lại trọng số mở rộng tự train)
 *.pt
-!vision-engine/weights/*_3extra.pt
+!vision-engine/weights/yolo11n_extra.pt
 *.onnx
 
 # Documentation

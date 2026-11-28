@@ -28,9 +28,8 @@ export type ModelInfo = {
   input_size: number;
   confidence: number;
   classes: number[];
-  extra_enabled?: boolean;
-  extra_input_size?: number;
-  extra_stride?: number;
+  vehicle_keys?: Array<keyof VehicleCounts>;
+  extra?: boolean;
   available_models?: ModelOption[];
 };
 
@@ -67,6 +66,7 @@ export type RunRecord = {
   sourceName: string;
   modelId: string;
   modelName: string;
+  extra?: boolean;
   parametersM: number | null;
   device: string;
   inputSize: number | null;
@@ -100,6 +100,7 @@ export const DEFAULT_MODELS: ModelOption[] = [
   { id: "yolov5nu", name: "YOLOv5nu" },
   { id: "yolov8n", name: "YOLOv8n" },
   { id: "yolo11n", name: "YOLO11n" },
+  { id: "yolo11n_extra", name: "YOLO11n Extra" },
 ];
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;

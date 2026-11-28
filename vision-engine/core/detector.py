@@ -1,4 +1,4 @@
-"""Nạp YOLO + mô hình phụ (+3 xe), nhận diện phương tiện và mã hóa ảnh Base64."""
+"""Nạp YOLO, chuyển đổi mô hình, nhận diện phương tiện và mã hóa ảnh Base64."""
 
 import base64
 import gc
@@ -12,20 +12,14 @@ import torch
 from config import (
     AVAILABLE_MODELS,
     COCO_VEHICLE_CLASSES,
-    COLORS,
     CONFIDENCE,
     DEFAULT_MODEL_ID,
-    EXTRA_CONFIDENCE,
-    EXTRA_FRAME_STRIDE,
-    EXTRA_INPUT_SIZE,
-    EXTRA_RAW_TO_UNIFIED,
     INPUT_SIZE,
     JPEG_QUALITY,
     MAX_FRAME_SIZE,
     MAX_UPLOAD,
-    VEHICLE_CLASSES,
+    VEHICLE_COLORS,
     VIDEO_JPEG_QUALITY,
-    resolve_extra_model_path,
     resolve_model_path,
 )
 from core import ProcessingError
@@ -38,7 +32,7 @@ device = "cuda:0" if torch.cuda.is_available() else "cpu"
 processing_lock = Lock()
 current_model_id = DEFAULT_MODEL_ID
 model: YOLO | None = None
-extra_model: YOLO | None = None
+active_class_map: dict[int, str] = COCO_VEHICLE_CLASSES
 model_info: dict = {}
 
 
@@ -53,7 +47,7 @@ def get_model_info() -> dict:
 
 
 def _load_model(model_id: str) -> dict:
-    global model, extra_model, current_model_id
+    global model, active_class_map, current_model_id
     if model_id not in AVAILABLE_MODELS:
         raise ProcessingError(
             f"Mô hình '{model_id}' chưa được hỗ trợ.", 400
@@ -61,37 +55,26 @@ def _load_model(model_id: str) -> dict:
 
     spec = AVAILABLE_MODELS[model_id]
     weight_path = resolve_model_path(model_id)
-    extra_path = resolve_extra_model_path(model_id)
+    if spec["extra"] and not weight_path.exists():
+        raise ProcessingError(
+            f"Chưa tìm thấy file trọng số {spec['filename']} trong thư mục weights/.",
+            404,
+        )
+
     try:
         loaded = YOLO(str(weight_path))
         loaded.to(device)
         # Warm-up 1 frame rỗng để lần suy luận đầu tiên không bị trễ bất thường.
         dummy = np.zeros((INPUT_SIZE, INPUT_SIZE, 3), dtype=np.uint8)
         loaded.predict(dummy, imgsz=INPUT_SIZE, device=device, verbose=False)
-
-        loaded_extra = None
-        if extra_path is not None:
-            loaded_extra = YOLO(str(extra_path))
-            loaded_extra.to(device)
-            dummy_extra = np.zeros(
-                (EXTRA_INPUT_SIZE, EXTRA_INPUT_SIZE, 3), dtype=np.uint8
-            )
-            loaded_extra.predict(
-                dummy_extra, imgsz=EXTRA_INPUT_SIZE, device=device, verbose=False
-            )
     except Exception as cause:
         raise ProcessingError(
             f"Không thể nạp mô hình {spec['name']}: {cause}", 500
         ) from cause
 
     model = loaded
-    extra_model = loaded_extra
+    active_class_map = spec["classes"]
     current_model_id = model_id
-    active_classes = (
-        list(VEHICLE_CLASSES)
-        if loaded_extra is not None
-        else list(COCO_VEHICLE_CLASSES)
-    )
     model_info.clear()
     model_info.update(
         {
@@ -103,10 +86,9 @@ def _load_model(model_id: str) -> dict:
             "device": device,
             "input_size": INPUT_SIZE,
             "confidence": CONFIDENCE,
-            "classes": active_classes,
-            "extra_enabled": loaded_extra is not None,
-            "extra_input_size": EXTRA_INPUT_SIZE if loaded_extra is not None else 0,
-            "extra_stride": EXTRA_FRAME_STRIDE if loaded_extra is not None else 0,
+            "classes": list(spec["classes"].keys()),
+            "vehicle_keys": list(spec["classes"].values()),
+            "extra": spec["extra"],
             "available_models": [
                 {"id": item["id"], "name": item["name"]}
                 for item in AVAILABLE_MODELS.values()
@@ -117,15 +99,13 @@ def _load_model(model_id: str) -> dict:
 
 
 def switch_model(model_id: str) -> dict:
-    global model, extra_model
+    global model
     with processing_lock:
         if model_id == current_model_id and model is not None:
             return get_model_info()
         old_model = model
-        old_extra = extra_model
         model = None
-        extra_model = None
-        del old_model, old_extra
+        del old_model
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -138,7 +118,7 @@ def switch_model(model_id: str) -> dict:
             raise
 
 
-# Nạp trọng số mặc định (và trọng số phụ nếu có) một lần khi service khởi động.
+# Nạp trọng số mặc định một lần khi service khởi động.
 _load_model(DEFAULT_MODEL_ID)
 
 
@@ -158,20 +138,6 @@ def resize_frame(frame):
             frame, (max(1, round(width * scale)), max(1, round(height * scale)))
         )
     return frame
-
-
-def _parse_extra_boxes(prediction) -> list[tuple[int, int, int, int, float, int]]:
-    parsed: list[tuple[int, int, int, int, float, int]] = []
-    if prediction is None or prediction.boxes is None:
-        return parsed
-    for box in prediction.boxes.cpu().numpy():
-        raw_cls = int(box.cls[0])
-        unified_cls = EXTRA_RAW_TO_UNIFIED.get(raw_cls)
-        if unified_cls is None:
-            continue
-        x1, y1, x2, y2 = map(int, box.xyxy[0])
-        parsed.append((x1, y1, x2, y2, float(box.conf[0]), unified_cls))
-    return parsed
 
 
 def _rects_overlap(
@@ -194,10 +160,10 @@ def _place_label_rect(
     """Chọn vị trí nhãn không đè lên nhãn của phương tiện khác."""
     lx1 = max(0, min(x1, frame_w - label_w))
     candidates = [
-        (lx1, max(0, y1 - label_h)),                     # Phía trên góc trái box
-        (lx1, min(frame_h - label_h, y1 + 2)),           # Bên trong phía trên box
-        (lx1, min(frame_h - label_h, y2 - label_h - 2)), # Bên trong phía dưới box
-        (lx1, min(frame_h - label_h, y2 + 2)),           # Ngay dưới box
+        (lx1, max(0, y1 - label_h)),
+        (lx1, min(frame_h - label_h, y1 + 2)),
+        (lx1, min(frame_h - label_h, y2 - label_h - 2)),
+        (lx1, min(frame_h - label_h, y2 + 2)),
     ]
     for cx, cy in candidates:
         rect = (cx, cy, cx + label_w, cy + label_h)
@@ -205,7 +171,6 @@ def _place_label_rect(
             placed.append(rect)
             return rect
 
-    # Nếu các vị trí quanh box đều bận, dịch dần lên trên theo từng bước chiều cao nhãn.
     cx, cy = candidates[0]
     for step in range(1, 6):
         ny = max(0, cy - step * (label_h + 2))
@@ -240,7 +205,6 @@ def _draw_label(
         x1, y1, x2, y2, label_w, label_h, frame_w, frame_h, placed
     )
     cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), color, -1)
-    # Chọn màu chữ đen hoặc trắng theo độ sáng nền (BGR) để chữ luôn sắc nét.
     luminance = 0.114 * color[0] + 0.587 * color[1] + 0.299 * color[2]
     text_color = (15, 15, 15) if luminance > 155 else (255, 255, 255)
     cv2.putText(
@@ -255,27 +219,20 @@ def _draw_label(
     )
 
 
-def annotate_frame(
-    frame,
-    prediction,
-    options,
-    tracker,
-    extra_detections=None,
-    extra_inference_ms: float = 0.0,
-):
+def annotate_frame(frame, prediction, options, tracker):
     height, width = frame.shape[:2]
     boxes = prediction.boxes.cpu().numpy()
     vehicles, counts = track_and_count(
-        boxes, frame, options, tracker, extra_detections=extra_detections
+        boxes, frame, options, tracker, class_map=active_class_map
     )
     use_tracking = tracker is not None and options.tracking
 
     placed_labels: list[tuple[int, int, int, int]] = []
     for vehicle in vehicles:
         x1, y1, x2, y2 = vehicle["box"]
-        class_id = vehicle["class_id"]
-        color = COLORS[class_id]
-        label = f"{VEHICLE_CLASSES[class_id]} {vehicle['score']:.0%}"
+        class_name = vehicle["class_name"]
+        color = VEHICLE_COLORS[class_name]
+        label = f"{class_name} {vehicle['score']:.0%}"
         if vehicle["track_id"] is not None:
             label = f"#{vehicle['track_id']} {label}"
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
@@ -289,7 +246,7 @@ def annotate_frame(
         "counts": counts,
         "count_mode": "unique" if use_tracking else "snapshot", "tracking": use_tracking,
         "width": width, "height": height, "detections": len(vehicles),
-        "inference_ms": round(prediction.speed["inference"] + extra_inference_ms, 2),
+        "inference_ms": round(prediction.speed["inference"], 2),
         "model": get_model_info(),
     }
 
@@ -299,54 +256,13 @@ def analyze_frames(frames, options: AnalysisOptions, tracker: VehicleTracker | N
         raise ProcessingError("Mô hình chưa sẵn sàng.", 503)
     started = time.perf_counter()
     frames = [resize_frame(frame) for frame in frames]
-    # agnostic_nms=True tránh 1 xe bị gắn đồng thời 2 nhãn (vd vừa car vừa truck).
+    # YOLO chạy 1 mô hình duy nhất theo batch; agnostic_nms=True tránh 1 xe dính 2 nhãn.
     predictions = model.predict(
-        frames, classes=list(COCO_VEHICLE_CLASSES), conf=CONFIDENCE,
+        frames, classes=list(active_class_map), conf=CONFIDENCE,
         imgsz=INPUT_SIZE, device=device, agnostic_nms=True, verbose=False,
     )
-
-    # Tối ưu Cách A: mô hình phụ (+3 xe) chạy ở 416px theo chu kỳ 1/4 frame khi bật tracking
-    # và ghim nhãn theo track_id trong tracker.py; với ảnh tĩnh hoặc tắt tracking thì chạy mỗi frame.
-    extra_by_index: dict[int, tuple[list[tuple[int, int, int, int, float, int]], float]] = {}
-    if extra_model is not None:
-        if tracker is not None and options.tracking:
-            extra_indices = []
-            for idx in range(len(frames)):
-                if tracker.extra_step % EXTRA_FRAME_STRIDE == 0:
-                    extra_indices.append(idx)
-                tracker.extra_step += 1
-        else:
-            extra_indices = list(range(len(frames)))
-
-        if extra_indices:
-            extra_predictions = extra_model.predict(
-                [frames[idx] for idx in extra_indices],
-                conf=EXTRA_CONFIDENCE,
-                imgsz=EXTRA_INPUT_SIZE,
-                device=device,
-                agnostic_nms=True,
-                verbose=False,
-            )
-            for idx, extra_pred in zip(extra_indices, extra_predictions, strict=True):
-                extra_by_index[idx] = (
-                    _parse_extra_boxes(extra_pred),
-                    float(extra_pred.speed["inference"]),
-                )
-
-    results = []
-    for idx, (frame, prediction) in enumerate(zip(frames, predictions, strict=True)):
-        extra_dets, extra_ms = extra_by_index.get(idx, (None, 0.0))
-        results.append(
-            annotate_frame(
-                frame,
-                prediction,
-                options,
-                tracker,
-                extra_detections=extra_dets,
-                extra_inference_ms=extra_ms,
-            )
-        )
-
+    results = [annotate_frame(frame, prediction, options, tracker)
+               for frame, prediction in zip(frames, predictions, strict=True)]
     fps = round(len(frames) / (time.perf_counter() - started), 2)
     for result in results:
         result["processing_fps"] = fps

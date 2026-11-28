@@ -31,6 +31,7 @@ import { MAX_RECORDS, type RunRecord } from "@/lib/traffic";
 
 type Props = {
   records: RunRecord[];
+  showExtra: boolean;
   onClear: () => void;
 };
 
@@ -92,7 +93,17 @@ function DeltaIndicator({ current, previous, lowerIsBetter = false }: DeltaProps
   );
 }
 
-export function RecordsPanel({ records, onClear }: Props) {
+export function RecordsPanel({ records, showExtra, onClear }: Props) {
+  const showExtraColumns =
+    showExtra ||
+    records.some(
+      (record) =>
+        record.extra ||
+        (record.counts.ambulance ?? 0) > 0 ||
+        (record.counts.van ?? 0) > 0 ||
+        (record.counts.taxi ?? 0) > 0,
+    );
+
   return (
     <Card size="sm" className="[--card-spacing:--spacing(3)]">
       <CardHeader className="border-b">
@@ -159,8 +170,9 @@ export function RecordsPanel({ records, onClear }: Props) {
                     Tổng xe
                   </TableHead>
                   <TableHead className="h-9 px-2 text-xs">
-                    Chi tiết (Đạp / Ô tô / Máy / Buýt / Tải / Cứu thương / Van /
-                    Taxi)
+                    {showExtraColumns
+                      ? "Chi tiết (Đạp / Ô tô / Máy / Buýt / Tải / Cứu thương / Van / Taxi)"
+                      : "Chi tiết (Đạp / Ô tô / Máy / Buýt / Tải)"}
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -284,9 +296,15 @@ export function RecordsPanel({ records, onClear }: Props) {
                       <TableCell className="px-2 py-2 text-xs text-muted-foreground tabular-nums">
                         {record.counts.bicycle ?? 0} / {record.counts.car ?? 0}{" "}
                         / {record.counts.motorcycle ?? 0} /{" "}
-                        {record.counts.bus ?? 0} / {record.counts.truck ?? 0} /{" "}
-                        {record.counts.ambulance ?? 0} /{" "}
-                        {record.counts.van ?? 0} / {record.counts.taxi ?? 0}
+                        {record.counts.bus ?? 0} / {record.counts.truck ?? 0}
+                        {showExtraColumns && (
+                          <>
+                            {" "}
+                            / {record.extra ? (record.counts.ambulance ?? 0) : "—"}{" "}
+                            / {record.extra ? (record.counts.van ?? 0) : "—"}{" "}
+                            / {record.extra ? (record.counts.taxi ?? 0) : "—"}
+                          </>
+                        )}
                       </TableCell>
                     </TableRow>
                   );

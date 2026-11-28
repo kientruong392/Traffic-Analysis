@@ -49,11 +49,11 @@ export function ModelSpecsPanel({
       loading: connected === null,
     },
     {
-      label: "Mô hình +3 xe",
+      label: "Phân loại",
       value: model
-        ? model.extra_enabled
-          ? `${model.extra_input_size ?? 416}px · 1/${model.extra_stride ?? 4}f`
-          : "Tắt"
+        ? model.extra
+          ? "8 loại xe (Extra)"
+          : "5 loại xe (COCO)"
         : "—",
       loading: connected === null,
     },
@@ -130,9 +130,7 @@ export function ModelSpecsPanel({
                     className={cn(
                       "py-1.5 pr-0 text-right text-xs font-medium tabular-nums",
                       (label === "Tracker" && value === "ByteTrack") ||
-                        (label === "Mô hình +3 xe" &&
-                          value !== "Tắt" &&
-                          value !== "—")
+                        (label === "Phân loại" && value.startsWith("8"))
                         ? "text-primary"
                         : undefined,
                     )}
