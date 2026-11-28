@@ -10,6 +10,9 @@ export type VehicleCounts = {
   bus: number;
   truck: number;
   bicycle: number;
+  ambulance: number;
+  van: number;
+  taxi: number;
 };
 
 export type ModelOption = {
@@ -25,6 +28,9 @@ export type ModelInfo = {
   input_size: number;
   confidence: number;
   classes: number[];
+  extra_enabled?: boolean;
+  extra_input_size?: number;
+  extra_stride?: number;
   available_models?: ModelOption[];
 };
 
@@ -85,6 +91,9 @@ export const EMPTY_COUNTS: VehicleCounts = {
   bus: 0,
   truck: 0,
   bicycle: 0,
+  ambulance: 0,
+  van: 0,
+  taxi: 0,
 };
 
 export const DEFAULT_MODELS: ModelOption[] = [

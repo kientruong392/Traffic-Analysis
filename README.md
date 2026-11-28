@@ -51,13 +51,13 @@ if (-not (Test-Path traffic-analysis-app/.env.local)) {
 }
 ```
 
-Giá trị `AI_SERVICE_URL=http://127.0.0.1:8000` trong `.env.local` trỏ đến dịch vụ AI chạy trên máy của bạn. Nếu đổi cổng dịch vụ AI, cập nhật giá trị này rồi khởi động lại giao diện web.
+Giá trị `VISION_ENGINE_URL=http://127.0.0.1:8000` trong `.env.local` trỏ đến Vision Engine chạy trên máy của bạn. Nếu đổi cổng Vision Engine, cập nhật giá trị này rồi khởi động lại giao diện web.
 
 ### 4. Chạy dự án
 
 Mở hai cửa sổ PowerShell tại thư mục gốc `Traffic-Analysis` và giữ cả hai cửa sổ trong lúc sử dụng.
 
-**Cửa sổ 1 – Dịch vụ AI**
+**Cửa sổ 1 – Vision Engine**
 
 ```powershell
 cd vision-engine
@@ -71,4 +71,4 @@ cd traffic-analysis-app
 npm run dev
 ```
 
-Mở [http://localhost:3000](http://localhost:3000), chọn một ảnh hoặc video tối đa **50 MB**, vẽ vùng đếm nếu cần rồi bấm **Bắt đầu phân tích**. Nếu giao diện báo chưa kết nối AI, kiểm tra cửa sổ 1 hoặc mở [trang kiểm tra dịch vụ AI](http://127.0.0.1:8000/health).
+Mở [http://localhost:3000](http://localhost:3000), chọn một ảnh hoặc video tối đa **50 MB**, vẽ vùng đếm nếu cần rồi bấm **Bắt đầu**. Nếu giao diện báo chưa kết nối được Vision Engine, kiểm tra cửa sổ 1 hoặc mở [trang kiểm tra Vision Engine](http://127.0.0.1:8000/health).

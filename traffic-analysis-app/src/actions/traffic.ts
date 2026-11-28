@@ -10,7 +10,7 @@ import {
 } from "@/lib/traffic";
 
 // Chỉ server đọc biến này. Không dùng NEXT_PUBLIC_ vì client không gọi Python.
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL;
+const VISION_ENGINE_URL = process.env.VISION_ENGINE_URL;
 
 function checkOptions(options: AnalysisOptions) {
   if (!options || typeof options.tracking !== "boolean")
@@ -66,12 +66,12 @@ function failure(cause: unknown): { success: false; error: string } {
 }
 
 // Toàn bộ fetch tới FastAPI nằm trong file 'use server' này.
-async function callAI<T>(
+async function callVisionEngine<T>(
   path: string,
   init?: RequestInit,
 ): Promise<ActionResult<T>> {
   try {
-    const response = await fetch(`${AI_SERVICE_URL}${path}`, {
+    const response = await fetch(`${VISION_ENGINE_URL}${path}`, {
       ...init,
       cache: "no-store",
       signal: AbortSignal.timeout(90_000),
@@ -83,7 +83,7 @@ async function callAI<T>(
         error:
           typeof data.detail === "string"
             ? data.detail
-            : "AI Service từ chối dữ liệu. Kiểm tra file, URL hoặc ROI.",
+            : "Vision Engine từ chối dữ liệu. Kiểm tra file, URL hoặc ROI.",
       };
     }
     return { success: true, data: data as T };
@@ -91,7 +91,7 @@ async function callAI<T>(
     return {
       success: false,
       error:
-        "Không nhận được phản hồi từ AI Service. Hãy chạy FastAPI tại cổng 8000 và thử lại.",
+        "Không nhận được phản hồi từ Vision Engine. Hãy chạy FastAPI tại cổng 8000 và thử lại.",
     };
   }
 }
@@ -99,7 +99,7 @@ async function callAI<T>(
 export async function getServiceStatusAction(): Promise<
   ActionResult<ModelInfo>
 > {
-  return callAI<ModelInfo>("/health");
+  return callVisionEngine<ModelInfo>("/health");
 }
 
 export async function switchModelAction(
@@ -109,7 +109,7 @@ export async function switchModelAction(
     if (typeof modelId !== "string" || !/^[a-z0-9_-]{2,64}$/i.test(modelId)) {
       throw new Error("Mã mô hình YOLO không hợp lệ.");
     }
-    return await callAI<ModelInfo>("/model", {
+    return await callVisionEngine<ModelInfo>("/model", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model_id: modelId }),
@@ -127,7 +127,7 @@ export async function processImageAction(
     const body = new FormData();
     body.set("file", readFile(form, "image"));
     body.set("roi", JSON.stringify(options.roi));
-    return await callAI<AnalysisResult>("/process-image", {
+    return await callVisionEngine<AnalysisResult>("/process-image", {
       method: "POST",
       body,
     });
@@ -150,7 +150,7 @@ export async function openSourceAction(
         !parsed.hostname
       )
         throw new Error("Vui lòng nhập URL rtsp:// hoặc rtsps:// hợp lệ.");
-      return await callAI<AnalysisResult>("/sessions/camera", {
+      return await callVisionEngine<AnalysisResult>("/sessions/camera", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, ...options }),
@@ -170,7 +170,7 @@ export async function openSourceAction(
         throw new Error("Thời gian chạy video không hợp lệ.");
       if (limitSec > 0) body.set("max_duration_sec", String(limitSec));
     }
-    return await callAI<AnalysisResult>("/sessions/video", {
+    return await callVisionEngine<AnalysisResult>("/sessions/video", {
       method: "POST",
       body,
     });
@@ -186,7 +186,7 @@ export async function processVideoChunkAction(
   try {
     checkSessionId(id);
     checkOptions(options);
-    return await callAI<VideoChunk>(`/sessions/${id}/next`, {
+    return await callVisionEngine<VideoChunk>(`/sessions/${id}/next`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -201,7 +201,7 @@ export async function stopSessionAction(
 ): Promise<ActionResult<{ stopped: boolean }>> {
   try {
     checkSessionId(id);
-    return await callAI<{ stopped: boolean }>(`/sessions/${id}`, {
+    return await callVisionEngine<{ stopped: boolean }>(`/sessions/${id}`, {
       method: "DELETE",
     });
   } catch (cause) {

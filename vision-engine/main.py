@@ -23,7 +23,9 @@ class ModelSwitchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Dọn phiên hết hạn trong lúc chạy và đóng mọi nguồn khi service dừng.
+    # Xóa sạch file tạm mồ côi từ lần chạy trước (nếu từng bị tắt đột ngột).
+    stream_reader.cleanup_orphaned_uploads()
+    # Dọn phiên hết hạn và file mồ côi trong lúc chạy; đóng mọi nguồn khi dừng.
     cleanup_task = asyncio.create_task(stream_reader.cleanup_loop())
     try:
         yield
@@ -34,7 +36,7 @@ async def lifespan(app: FastAPI):
         stream_reader.close_all_sessions()
 
 
-app = FastAPI(title="Traffic AI Service", lifespan=lifespan)
+app = FastAPI(title="Traffic Vision Engine", lifespan=lifespan)
 
 
 @app.exception_handler(ProcessingError)
@@ -54,7 +56,7 @@ def parse_roi(raw: str):
 @app.get("/")
 def read_root():
     info = detector.get_model_info()
-    return {"status": "AI Service is running", "model": f"{info.get('name', 'YOLO')} loaded"}
+    return {"status": "Vision Engine is running", "model": f"{info.get('name', 'YOLO')} loaded"}
 
 
 @app.get("/health")

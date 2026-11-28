@@ -25,14 +25,17 @@
 **Traffic Vision** là ứng dụng web phân tích lưu lượng giao thông theo thời gian gần thực (near real-time), ứng dụng các mô hình học sâu thuộc họ **YOLO (You Only Look Once)** kết hợp thuật toán theo dõi đa đối tượng **ByteTrack**.
 
 ### Các chức năng chính
-- **Nhận diện & phân loại 5 nhóm phương tiện giao thông** theo bộ dữ liệu COCO:
-  | Mã lớp COCO | Tên tiếng Anh | Tên hiển thị | Màu khung vẽ OpenCV (BGR) |
-  | :---: | :--- | :--- | :--- |
-  | `1` | `bicycle` | Xe đạp | `(180, 100, 230)` |
-  | `2` | `car` | Ô tô | `(235, 140, 60)` |
-  | `3` | `motorcycle` | Xe máy | `(170, 190, 30)` |
-  | `5` | `bus` | Xe buýt | `(40, 180, 240)` |
-  | `7` | `truck` | Xe tải | `(220, 120, 160)` |
+- **Nhận diện & phân loại 8 nhóm phương tiện giao thông** (5 lớp COCO gốc + 3 lớp mở rộng tự huấn luyện từ Open Images V7):
+  | Mã nội bộ | Nguồn nhãn | Tên tiếng Anh | Tên hiển thị | Màu khung vẽ OpenCV (BGR) |
+  | :---: | :--- | :--- | :--- | :--- |
+  | `1` | COCO | `bicycle` | Xe đạp | `(180, 100, 230)` |
+  | `2` | COCO | `car` | Ô tô | `(235, 140, 60)` |
+  | `3` | COCO | `motorcycle` | Xe máy | `(170, 190, 30)` |
+  | `5` | COCO | `bus` | Xe buýt | `(40, 180, 240)` |
+  | `7` | COCO | `truck` | Xe tải | `(220, 120, 160)` |
+  | `101` | Extra (`0`) | `ambulance` | Cứu thương | `(60, 60, 245)` |
+  | `102` | Extra (`1`) | `van` | Xe van | `(90, 200, 120)` |
+  | `103` | Extra (`2`) | `taxi` | Taxi | `(30, 220, 255)` |
 - **Hỗ trợ 3 nguồn dữ liệu đầu vào:**
   1. **Ảnh tĩnh** (`JPG`, `PNG`, `WebP`, tối đa 50 MB).
   2. **Video tải lên** (`MP4`, `WebM`, `MOV`, `AVI`, tối đa 50 MB), có thể **đặt giới hạn thời lượng chạy (Phút : Giây)** để chuẩn hóa đoạn trích thử nghiệm.
@@ -78,7 +81,7 @@ flowchart LR
     UI <--> Canvas
     UI <--> Store
     UI <-->|"RPC / FormData"| Actions
-    Actions <-->|"HTTP JSON / Multipart<br/>(AI_SERVICE_URL)"| API
+    Actions <-->|"HTTP JSON / Multipart<br/>(VISION_ENGINE_URL)"| API
     API --> Detector
     API --> Stream
     Stream --> Detector
@@ -144,12 +147,11 @@ Traffic-Analysis/
 ├── PROJECT_DOCUMENTATION.md                 # Tài liệu kỹ thuật chi tiết toàn dự án (file này)
 ├── Noi_dung_bao_cao_YOLOv8_Huong_1_10_slide.docx  # Tài liệu báo cáo đồ án
 │
-├── vision-engine/                           # [BACKEND] Dịch vụ AI Python FastAPI
+├── vision-engine/                           # [BACKEND] Vision Engine Python FastAPI
 │   ├── config.py                            # Tham số mô hình, danh sách model YOLO, ngưỡng, màu COCO
 │   ├── main.py                              # Khởi tạo FastAPI, lifespan dọn phiên, REST endpoints
 │   ├── requirements.txt                     # Thư viện Python (fastapi, uvicorn, ultralytics, opencv, lap)
-│   ├── yolov8n.pt                           # File trọng số YOLOv8n mặc định
-│   ├── weights/                             # Thư mục lưu trọng số bổ sung (yolov5nu.pt, yolo11n.pt...)
+│   ├── weights/                             # Thư mục lưu toàn bộ trọng số YOLO (yolov5nu.pt, yolov8n.pt, yolo11n.pt)
 │   ├── temp_uploads/                        # Thư mục chứa file video tạm theo phiên (tự xóa khi đóng phiên)
 │   ├── datasets/                            # Thư mục dữ liệu mẫu / thử nghiệm
 │   ├── .ultralytics/                        # Cấu hình Ultralytics lưu cục bộ trong dự án
@@ -160,7 +162,7 @@ Traffic-Analysis/
 │       └── stream_reader.py                 # Quản lý phiên Video/RTSP, đọc chunk, giới hạn thời lượng, dọn TTL
 │
 └── traffic-analysis-app/                    # [FRONTEND + BFF] Ứng dụng Web Next.js
-    ├── .env / .env.example                  # Biến môi trường phía server (AI_SERVICE_URL=http://127.0.0.1:8000)
+    ├── .env / .env.example                  # Biến môi trường phía server (VISION_ENGINE_URL=http://127.0.0.1:8000)
     ├── components.json                      # Cấu hình shadcn/ui (style: base-luma, iconLibrary: lucide)
     ├── next.config.ts                       # Cấu hình Next.js (serverActions bodySizeLimit 64mb, reactCompiler)
     ├── package.json                         # Danh sách dependency và script dev/build/lint
@@ -181,7 +183,7 @@ Traffic-Analysis/
             ├── frame-canvas.tsx             # Khung hiển thị ảnh/video HTML5 Canvas & vẽ vùng đếm ROI
             ├── source-toolbar.tsx           # Thanh công cụ phía trên: chọn nguồn, tệp/URL, hẹn giờ video, ByteTrack, nút điều khiển
             ├── vehicle-stats-panel.tsx      # Panel bên trái: tổng phương tiện & chi tiết 5 loại xe + thanh tỷ lệ
-            ├── model-specs-panel.tsx        # Panel bên phải: bảng 11 thông số thực từ AI Service
+            ├── model-specs-panel.tsx        # Panel bên phải: bảng 11 thông số thực từ Vision Engine
             ├── records-panel.tsx            # Panel phía dưới: bảng lịch sử FIFO + so sánh % xanh/đỏ + Dialog xem lớn
             └── ui/                          # 22 component chuẩn của shadcn/ui (base-luma / @base-ui/react)
                 ├── alert.tsx, badge.tsx, button.tsx, button-group.tsx, card.tsx,
@@ -201,7 +203,7 @@ Traffic-Analysis/
 | **Next.js** | `16.4.3` | Framework full-stack (App Router, Turbopack, Server Actions, Cache Components). |
 | **React & React DOM** | `19.3.0` | Thư viện UI, sử dụng `useTransition`, `startTransition`, `useSyncExternalStore`. |
 | **React Compiler** | `1.0.0` | Tự động memo hóa component/biểu thức (`babel-plugin-react-compiler`). |
-| **TypeScript** | `5.x` | Kiểm tra kiểu tĩnh cho toàn bộ giao tiếp client ↔ Server Actions ↔ JSON từ AI Service. |
+| **TypeScript** | `5.x` | Kiểm tra kiểu tĩnh cho toàn bộ giao tiếp client ↔ Server Actions ↔ JSON từ Vision Engine. |
 | **Tailwind CSS** | `4.x` | Utility-first CSS với `@theme inline` và biến màu không gian **OKLCH**. |
 | **shadcn/ui + `@base-ui/react`** | `4.22.1` / `1.9.0` | Hệ thống component UI có khả năng tiếp cận (accessibility), phong cách `base-luma`. |
 | **Lucide React** | `1.61.0` | Bộ icon vector đồng nhất cho các phương tiện và điều khiển. |
@@ -209,7 +211,7 @@ Traffic-Analysis/
 ### 4.2. AI Backend (`vision-engine`)
 | Công nghệ | Phiên bản / Ghi chú | Vai trò trong dự án |
 | :--- | :---: | :--- |
-| **Python** | `3.12` | Ngôn ngữ chạy dịch vụ AI. |
+| **Python** | `3.12` | Ngôn ngữ chạy Vision Engine. |
 | **FastAPI + Uvicorn** | ASGI | Cung cấp REST API, validate request qua Pydantic, quản lý tác vụ nền (`lifespan`). |
 | **Ultralytics** | `8.4.188` | Nạp và chạy thống nhất các mô hình `YOLOv5nu`, `YOLOv8n`, `YOLO11n` cùng `BYTETracker`. |
 | **PyTorch** | Tự chọn GPU/CPU | Tự động phát hiện `cuda:0` nếu có GPU NVIDIA, ngược lại chạy trên `cpu`. |
@@ -229,7 +231,12 @@ Traffic-Analysis/
   - `imgsz = 640` (ảnh đầu vào được letterbox về cạnh 640 px trong YOLO).
   - `conf = 0.25` (loại bỏ các dự đoán có độ tin cậy dưới 25%).
   - `classes = [1, 2, 3, 5, 7]` (chỉ giữ lại 5 lớp phương tiện giao thông, bỏ qua người đi bộ, đèn giao thông…).
-- **Cơ chế Warm-up:** Ngay khi khởi động hoặc sau khi chuyển model, `_load_model()` chạy trước 1 lần `predict()` trên khung hình đen `640×640`. Bước này ép PyTorch/CUDA/CPU khởi tạo kernel và bộ đệm nhớ trước, tránh tình trạng frame đầu tiên có `inference_ms` cao bất thường làm sai lệch kết quả so sánh.
+- **Cơ chế Warm-up:** Ngay khi khởi động hoặc sau khi chuyển model, `_load_model()` chạy trước 1 lần `predict()` trên khung hình đen `640×640` (cho model gốc) và `416×416` (cho model phụ `+3 xe`). Bước này ép PyTorch/CUDA/CPU khởi tạo kernel và bộ đệm nhớ trước, tránh tình trạng frame đầu tiên có `inference_ms` cao bất thường làm sai lệch kết quả so sánh.
+- **Tối ưu chạy cặp mô hình gốc + mô hình phụ `+3 xe` (Cách A — không làm tụt ×2 FPS):**
+  - Mỗi dòng YOLO (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) được ghép cặp với trọng số mở rộng tương ứng (`*_3extra.pt`, nhận diện `Ambulance`, `Van`, `Taxi`).
+  - Với **Video / Camera bật ByteTrack**, model gốc chạy mọi frame ở `640px` để giữ quỹ đạo ByteTrack mượt; model phụ chỉ chạy ở **`416px`** theo chu kỳ **`1/4` frame** (`EXTRA_FRAME_STRIDE = 4`, giảm gần 90% chi phí tính toán phụ).
+  - Khi box từ model phụ chồng khớp với box `car/bus/truck` của COCO (`IoU >= 0.45`), hệ thống **ghim nhãn vào `track_overrides[track_id]`** cho toàn bộ các frame sau, đồng thời **di chuyển bộ đếm hồi tố (`counted_classes`)** nếu xe đã từng được đếm trước đó là `car/bus/truck` — đảm bảo không bao giờ đếm trùng 1 xe thành 2 lần.
+  - Với **Ảnh tĩnh** hoặc chế độ tắt tracking, cả 2 model đều chạy để ghép IoU chính xác trên từng khung hình.
 
 ### 5.2. Theo dõi đa đối tượng bằng ByteTrack (`BYTETracker`)
 - **Vấn đề nếu không có tracker:** Nếu chỉ dùng YOLO trên từng frame độc lập, một chiếc ô tô xuất hiện trong 60 frame sẽ bị đếm thành 60 lần.
@@ -251,11 +258,16 @@ Traffic-Analysis/
    - Khi `tracking = False` (hoặc ảnh tĩnh): Khởi tạo `counts = empty_counts()` ở mỗi frame và cộng tất cả xe có `in_roi == True` tại thời điểm đó.
    - Khi người dùng đổi ROI hoặc bật/tắt ByteTrack giữa chừng: backend phát hiện `session.options != options`, tự động tạo `VehicleTracker()` mới (reset bộ đếm) nhưng **giữ nguyên vị trí frame hiện tại của video**.
 
-### 5.4. Cơ chế Chunking, Double-Buffering & Điều tiết tốc độ phát
-- Thay vì gửi 1 request HTTP cho từng frame đơn lẻ (gây overhead mạng lớn), với **Video**:
-  - Backend gom `CHUNK_FRAMES = 4` frame mỗi lần gọi `/sessions/{id}/next` và chạy **batch inference** 1 lần qua `model.predict(frames)`.
-  - Với **Camera RTSP**, `limit = 1` để trả frame ngay lập tức nhằm giảm độ trễ trực tiếp.
+### 5.4. Cơ chế Chunking, Double-Buffering & RTSP độ trễ thấp (`CameraGrabber`)
+- **Đối với Video tải lên:**
+  - Thay vì gửi 1 request HTTP cho từng frame đơn lẻ (gây overhead mạng lớn), backend gom `CHUNK_FRAMES = 4` frame mỗi lần gọi `/sessions/{id}/next` và chạy **batch inference** 1 lần qua `model.predict(frames)`.
   - Phía Frontend (`page.tsx`) dùng `Promise.all([readChunk(), displayChunk(chunk)])`: trong khi giao diện đang lần lượt hiển thị 4 frame của nhóm hiện tại (với độ trễ giữa các frame `interval = max(1000 / source_fps, min(250, elapsed / frames.length))`), Server Action chạy song song để lấy sẵn nhóm 4 frame kế tiếp. Do chỉ đọc trước đúng 1 nhóm, thứ tự liên tục của ByteTrack vẫn được bảo toàn tuyệt đối.
+- **Đối với Camera RTSP (giảm thiểu độ trễ tích tụ):**
+  - Nếu chỉ gọi `capture.read()` theo nhịp xử lý AI, bộ đệm FIFO của OpenCV/FFmpeg sẽ dồn ứ frame cũ (gây trễ tới hàng phút, đặc biệt khi dừng vẽ ROI).
+  - Hệ thống khắc phục bằng 3 lớp:
+    1. Đặt biến môi trường `OPENCV_FFMPEG_CAPTURE_OPTIONS="rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;500000"` trong `config.py` (trước khi import `cv2`) và `CAP_PROP_BUFFERSIZE = 1`.
+    2. Khởi chạy luồng nền **`CameraGrabber`** liên tục gọi `capture.read()` để xả bộ đệm và **luôn ghi đè giữ đúng 1 khung hình mới nhất** (`_latest_frame`, kèm bộ đếm thứ tự `_frame_seq` và `threading.Condition`). Khi `next_frames()` yêu cầu khung hình, `get_latest()` trả ngay khung hình live mới nhất và bỏ qua toàn bộ khung hình cũ chưa kịp xử lý.
+    3. Phía Frontend bỏ `setTimeout` nghỉ giữa các frame khi `chunk.frames.length === 1` để hiển thị kết quả camera ngay lập tức.
 
 ### 5.5. Cơ chế giới hạn thời gian chạy video chính xác theo khung hình
 - Khi người dùng nhập `Phút` và `Giây` (quy đổi thành `max_duration_sec > 0`):
@@ -301,7 +313,8 @@ Traffic-Analysis/
 | `CONFIDENCE` | `0.25` | Ngưỡng tin cậy tối thiểu để nhận diện. |
 | `MAX_FRAME_SIZE` | `1280` px | Giới hạn cạnh dài tối đa của khung hình sau resize để giảm kích thước Base64. |
 | `JPEG_QUALITY` / `VIDEO_JPEG_QUALITY` | `82` / `70` | Chất lượng nén JPEG cho ảnh tĩnh và khung hình video. |
-| `resolve_model_path(model_id)` | Trả về `Path` | Ưu tiên lấy file `.pt` có sẵn ở thư mục gốc `vision-engine/`, nếu chưa có thì trả đường dẫn trong `weights/`. |
+| `OPENCV_FFMPEG_CAPTURE_OPTIONS` | `rtsp_transport;tcp\|fflags;nobuffer\|flags;low_delay\|max_delay;500000` | Biến môi trường FFmpeg giảm bộ đệm nội bộ khi đọc luồng RTSP (đặt trước khi nạp `cv2`). |
+| `resolve_model_path(model_id)` | Trả về `Path` | Trả đường dẫn thống nhất trong thư mục `vision-engine/weights/` cho toàn bộ các file trọng số `.pt`. |
 
 ### 6.2. Quản lý lỗi lõi — [core/__init__.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/core/__init__.py)
 - `ProcessingError(message: str, status_code: int = 400)`: Ngoại lệ dùng chung cho tầng `core/`, giúp tách biệt logic AI khỏi FastAPI; `main.py` bắt ngoại lệ này và chuyển thành HTTP `JSONResponse({"detail": message})`.
@@ -333,12 +346,13 @@ Traffic-Analysis/
 ### 6.5. Quản lý phiên Video & RTSP — [core/stream_reader.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/core/stream_reader.py)
 | Thành phần / Hàm | Chức năng chi tiết |
 | :--- | :--- |
-| `VideoSession` (dataclass) | Lưu `capture`, `options`, `camera`, `temp_path`, `tracker`, `frame_index`, `total_frames`, `max_frames`, `source_fps`, `pending_frame`, `last_access`. |
-| `open_session(...)` | Kiểm tra giới hạn `MAX_SESSIONS`, đọc frame đầu tiên, tính `max_frames` & `effective_total` từ `max_duration_sec`, sinh `session_id = uuid4().hex`, giữ `pending_frame` và trả ảnh preview. Tự giải phóng tài nguyên nếu xảy ra lỗi. |
+| `CameraGrabber` (class) | Luồng nền daemon (`rtsp-grabber`) độc quyền mở, đọc và giải phóng `cv2.VideoCapture` cho luồng RTSP với `CAP_PROP_BUFFERSIZE = 1` và timeout 5 giây. Cung cấp `wait_first_frame(timeout=7.0)` để lấy ảnh xem trước, `get_latest(last_seq, timeout=5.0)` để luôn trả frame mới nhất (không xử lý trùng frame), và `stop()` để dừng an toàn. |
+| `VideoSession` (dataclass) | Lưu `options`, `capture` (cho video), `camera_grabber` & `last_camera_seq` (cho RTSP), `camera`, `temp_path`, `tracker`, `frame_index`, `total_frames`, `max_frames`, `source_fps`, `pending_frame`, `last_access`. |
+| `open_session(...)` | Tạo phiên video: kiểm tra `MAX_SESSIONS`, đọc frame đầu tiên, tính `max_frames` & `effective_total` từ `max_duration_sec`, sinh `session_id = uuid4().hex`, giữ `pending_frame` và trả ảnh preview. Tự giải phóng tài nguyên nếu xảy ra lỗi. |
 | `open_video(source, filename, options, max_duration_sec)` | Kiểm tra đuôi file hợp lệ, ghi stream từng 1 MB ra `NamedTemporaryFile` trong `temp_uploads/` (tránh tốn RAM), kiểm tra quá 50 MB, mở `cv2.VideoCapture`. |
-| `open_camera(url, options)` | Kiểm tra scheme `rtsp://` hoặc `rtsps://`, mở `cv2.VideoCapture` qua FFmpeg với timeout mở và đọc là `5000 ms`. |
-| `next_frames(session_id, options)` | Cập nhật `last_access`; reset `VehicleTracker` nếu `options` thay đổi; tính số frame còn được phép đọc theo `max_frames`; đọc tối đa `CHUNK_FRAMES` (hoặc 1 với camera); peek trước 1 frame để nhận diện chính xác EOF; gọi `analyze_frames()` và trả frame cuối kèm `earlier_frames`. Tự đóng phiên khi `done=True` hoặc có lỗi. |
-| `close_session` / `stop_session` / `close_all_sessions` | Giải phóng `VideoCapture` và xóa file video tạm an toàn trong `processing_lock`. |
+| `open_camera(url, options)` | Kiểm tra scheme `rtsp://` hoặc `rtsps://`, khởi chạy `CameraGrabber(url)` **bên ngoài `processing_lock`** (không làm treo các phiên khác khi đang kết nối mạng), chờ frame đầu qua `wait_first_frame()` rồi đăng ký phiên `VideoSession`. |
+| `next_frames(session_id, options)` | Cập nhật `last_access`; reset `VehicleTracker` nếu `options` thay đổi. Với **camera**: lấy thẳng 1 frame live mới nhất qua `camera_grabber.get_latest(last_camera_seq)`. Với **video**: tính số frame còn được phép đọc theo `max_frames`, đọc tối đa `CHUNK_FRAMES`, peek trước 1 frame để nhận diện chính xác EOF. Cuối cùng gọi `analyze_frames()` và trả frame cuối kèm `earlier_frames`. Tự đóng phiên khi `done=True` hoặc có lỗi. |
+| `close_session` / `stop_session` / `close_all_sessions` | Gọi `camera_grabber.stop()` (nếu là camera), giải phóng `VideoCapture` (nếu là video) và xóa file video tạm an toàn trong `processing_lock`. |
 | `cleanup_expired_sessions` / `cleanup_loop` | Tác vụ bất đồng bộ chạy nền mỗi 30 giây, tự động đóng các phiên quá `SESSION_TTL` (15 phút). |
 
 ### 6.6. REST API Endpoints — [main.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/main.py)
@@ -369,8 +383,8 @@ Thiết kế theo chuẩn **React 19 `useSyncExternalStore`** (tránh lỗi hydr
 - `clearRunRecords()`: Xóa sạch lịch sử trên RAM và `localStorage`.
 
 ### 7.3. Tầng Server Actions — [src/actions/traffic.ts](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/actions/traffic.ts)
-Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.env.AI_SERVICE_URL` và thực hiện kiểm tra hợp lệ trước khi gọi FastAPI (`timeout = 90s`, `cache: "no-store"`):
-- **Hàm kiểm tra đầu vào:** `checkOptions()`, `readOptions()`, `readFile()` (kiểm tra MIME type & giới hạn 50 MB), `checkSessionId()` (regex `^[a-f0-9]{32}$`), `callAI<T>()`.
+Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.env.VISION_ENGINE_URL` và thực hiện kiểm tra hợp lệ trước khi gọi FastAPI (`timeout = 90s`, `cache: "no-store"`):
+- **Hàm kiểm tra đầu vào:** `checkOptions()`, `readOptions()`, `readFile()` (kiểm tra MIME type & giới hạn 50 MB), `checkSessionId()` (regex `^[a-f0-9]{32}$`), `callVisionEngine<T>()`.
 - **6 Server Actions:**
   1. `getServiceStatusAction()` → `GET /health`
   2. `switchModelAction(modelId)` → `POST /model`
@@ -394,21 +408,22 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 | [frame-canvas.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/frame-canvas.tsx) | Vẽ khung hình ở độ phân giải gốc lên `<canvas>` và co giãn bằng CSS (`max-h-full max-w-full`). Dùng Pointer Events (`setPointerCapture`) cho thao tác kéo vẽ ROI mượt trên cả chuột và cảm ứng, lọc thao tác nhấp nhầm (`width > 1% && height > 1%`). Khi chưa có nguồn hiển thị shadcn `Empty` có nút chọn tệp trực tiếp. |
 | [source-toolbar.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/source-toolbar.tsx) | Thanh nguồn & điều khiển đặt trên cùng: `Tabs` chọn nguồn (`Ảnh / Video / Camera RTSP`), `InputGroup` chọn tệp hoặc nhập URL RTSP, 2 ô nhập giới hạn thời gian video (`Phút : Giây`, tự làm sạch ký tự số và giới hạn giây `0–59`), `Switch` bật/tắt ByteTrack, và `ButtonGroup` điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`). |
 | [vehicle-stats-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/vehicle-stats-panel.tsx) | Cột bên trái: hiển thị tổng số phương tiện, badge chế độ đếm (`Cộng dồn` / `Theo frame`) và danh sách 5 loại xe dùng `ItemGroup` + `Progress` thể hiện tỉ lệ `%` từng loại. |
-| [model-specs-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/model-specs-panel.tsx) | Cột bên phải: hiển thị bảng 11 thông số thực từ AI Service (`Mô hình`, `Số tham số`, `Thiết bị`, `Đầu vào YOLO`, `Ngưỡng tin cậy`, `Tracker`, `Độ phân giải`, `Thời gian YOLO`, `Tốc độ xử lý AI`, `FPS nguồn`, `Xe / khung hình`) bằng shadcn `Table` + `Skeleton` lúc đang kiểm tra kết nối. |
+| [model-specs-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/model-specs-panel.tsx) | Cột bên phải: hiển thị bảng 11 thông số thực từ Vision Engine (`Mô hình`, `Số tham số`, `Thiết bị`, `Đầu vào YOLO`, `Ngưỡng tin cậy`, `Tracker`, `Độ phân giải`, `Thời gian YOLO`, `Tốc độ xử lý AI`, `FPS nguồn`, `Xe / khung hình`) bằng shadcn `Table` + `Skeleton` lúc đang kiểm tra kết nối. |
 | [records-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/records-panel.tsx) | Dải phía dưới: hiển thị bảng lịch sử FIFO (`records.length/10`) kèm component `DeltaIndicator` so sánh từng chỉ số với lượt trước (`↑ +%` màu xanh, `↓ -%` màu đỏ). Hỗ trợ **Thu gọn / Hiện bảng**, **Mở rộng** xem toàn màn hình qua shadcn `Dialog` và nút **Xóa tất cả**. |
 
 ---
 
 ## 8. Hệ thống giao diện & Design System
 
-- **Bố cục Workbench 1 màn hình (`lg:h-dvh lg:overflow-hidden`):**
-  - **Header (`h-12`)**: Thương hiệu `Traffic Vision`, dropdown `Select` chọn mô hình YOLO (`YOLOv5nu / YOLOv8n / YOLO11n`) và badge trạng thái AI Service.
-  - **SourceToolbar (trên cùng)**: Chọn nguồn, chọn tệp/RTSP, đặt thời lượng video, bật/tắt ByteTrack và nút chạy.
-  - **Không gian chính 3 cột (`grid-cols-[276px_minmax(0,1fr)_268px]` → `xl:grid-cols-[296px_minmax(0,1fr)_288px]`):**
-    - Trái: Thống kê phương tiện.
-    - Giữa: Khung hình giám sát + thanh trạng thái ROI & tiến độ video.
-    - Phải: Thông số mô hình.
-  - **Dải dưới cùng:** Lịch sử so sánh hiệu năng (tự thu gọn thành 1 dòng khi chưa có dữ liệu).
+- **Bố cục Workbench 1 màn hình + Khu vực lịch sử cuộn phía dưới:**
+  - **Không dùng thanh header cố định** để tối đa hóa không gian quan sát cho khu vực phân tích.
+  - **Màn hình đầu tiên (`lg:h-dvh`)**:
+    - **SourceToolbar (trên cùng)**: Chọn nguồn (`Ảnh / Video / Camera RTSP`), chọn tệp hoặc nhập URL RTSP, dropdown `Select` chọn mô hình YOLO (`YOLOv5nu / YOLOv8n / YOLO11n`) đặt ngay cạnh ô nhập media, đặt thời lượng video (`Phút : Giây`), công tắc `ByteTrack` và nhóm nút điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`).
+    - **Không gian chính 3 cột (`grid-cols-[276px_minmax(0,1fr)_268px]` → `xl:grid-cols-[296px_minmax(0,1fr)_288px]`):**
+      - Trái: Thống kê phương tiện.
+      - Giữa: Khung hình giám sát + thanh trạng thái ROI & tiến độ video.
+      - Phải: Thông số mô hình.
+  - **Khu vực phía dưới (cuộn chuột xuống để xem):** Bảng **Lịch sử so sánh hiệu năng** (`RecordsPanel`) hiển thị trọn vẹn tối đa 10 lượt FIFO mà không chèn ép chiều cao của khung hình giám sát phía trên.
   - Trên màn hình nhỏ (`< lg`), tự động chuyển sang cuộn dọc và đẩy khung hình giám sát lên đầu (`order-1`).
 - **Hệ màu & Token ([globals.css](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/app/globals.css)):**
   - Sử dụng không gian màu **OKLCH** chuẩn của Tailwind v4 & shadcn/ui, màu `--primary` tông **xanh lá đậm** (`oklch(0.495 0.148 152)` ở light mode, `oklch(0.648 0.165 150)` ở dark mode) đồng bộ với `--ring`, `--accent`, `--accent-foreground` và vùng vẽ ROI trên canvas.
@@ -419,7 +434,7 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 
 ## 9. Quản lý tài nguyên, Bảo mật & Xử lý ngoại lệ
 
-1. **Ẩn địa chỉ AI Service:** Biến `AI_SERVICE_URL` không có tiền tố `NEXT_PUBLIC_`, chỉ tồn tại trên server Next.js.
+1. **Ẩn địa chỉ Vision Engine:** Biến `VISION_ENGINE_URL` không có tiền tố `NEXT_PUBLIC_`, chỉ tồn tại trên server Next.js.
 2. **Kiểm tra dữ liệu đa lớp (Defense in Depth):**
    - Dung lượng file (≤ 50 MB) và định dạng file được kiểm tra ở cả **trình duyệt**, **Next.js Server Action**, cấu hình `serverActions.bodySizeLimit: "64mb"` trong [next.config.ts](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/next.config.ts) và **FastAPI** (đọc stream từng 1 MB).
    - `session_id` được kiểm tra chặt theo regex `^[a-f0-9]{32}$`.
@@ -429,6 +444,7 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
    - `URL.revokeObjectURL()` được gọi mỗi khi đổi file, đổi nguồn hoặc unmount component.
    - Phần tử `<video>` xem trước được hủy sự kiện và reset `src` ngay sau khi trích thumbnail.
    - Video upload tạm trong `temp_uploads/` luôn bị xóa trong `close_session()`, khối `except`, tác vụ dọn TTL mỗi 30 giây và khi `lifespan` của FastAPI tắt.
+   - Với phiên RTSP, `CameraGrabber` tự mở, đọc và gọi `capture.release()` trong khối `finally` trên **cùng một luồng daemon**, dừng sạch qua `_stop_event` để tránh lỗi truy cập đa luồng vào đối tượng OpenCV/FFmpeg C++.
    - Chuyển đổi model chủ động gọi `gc.collect()` và `torch.cuda.empty_cache()`.
 4. **Tránh Race Condition:**
    - Phía Frontend dùng `selection.current` (bộ đếm thế hệ chọn file) và `activeSession.current` để loại bỏ phản hồi cũ đến trễ sau khi người dùng đã dừng hoặc đổi tệp.
@@ -475,6 +491,18 @@ if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 4. Đổi mô hình sang **`YOLOv8n`** (giữ nguyên video, ROI và thời gian `00:10`) → bấm **Phân tích lại** → chờ tự dừng (**Lượt #2** tự so sánh `%` với `YOLOv5nu`).
 5. Đổi mô hình sang **`YOLO11n`** → bấm **Phân tích lại** → chờ tự dừng (**Lượt #3** tự so sánh `%` với `YOLOv8n`).
 6. Bấm **Mở rộng** trên bảng **Lịch sử so sánh hiệu năng** để xem toàn màn hình hoặc đối chiếu số liệu cho báo cáo.
+
+### 10.5. Kiểm thử nhanh luồng Camera RTSP cục bộ (bằng Docker)
+```powershell
+# Cửa sổ 1 — Chạy RTSP Server (MediaMTX)
+docker run --rm --name rtsp-server -p 8554:8554 bluenviron/mediamtx:latest
+
+# Cửa sổ 2 — Phát lặp video mẫu lên luồng RTSP
+docker run --rm -v "D:\videos:/videos" jrottenberg/ffmpeg:6-alpine `
+  -re -stream_loop -1 -i /videos/traffic.mp4 `
+  -c copy -f rtsp -rtsp_transport tcp rtsp://host.docker.internal:8554/traffic
+```
+Sau đó dán `rtsp://127.0.0.1:8554/traffic` vào tab **Camera RTSP**, bấm **Kết nối camera**, vẽ ROI (nếu cần) rồi bấm **Tiếp tục**.
 
 ---
 

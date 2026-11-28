@@ -8,14 +8,7 @@ import {
   useSyncExternalStore,
   useTransition,
 } from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Cpu,
-  ScanLine,
-  Video,
-  X,
-} from "lucide-react";
+import { AlertCircle, Video, X } from "lucide-react";
 import { FrameCanvas } from "@/components/frame-canvas";
 import { ModelSpecsPanel } from "@/components/model-specs-panel";
 import { RecordsPanel } from "@/components/records-panel";
@@ -39,16 +32,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
-import { Spinner } from "@/components/ui/spinner";
 import {
   Tooltip,
   TooltipContent,
@@ -266,7 +249,8 @@ export default function Home() {
         if (cancelled && frame !== chunk.frames.at(-1)) continue;
         setResult(frame);
         setImage(frame.image);
-        if (!cancelled && !frame.done)
+        // Camera trả từng frame mới nhất nên không chèn độ trễ nghỉ giữa các frame.
+        if (!cancelled && !frame.done && chunk.frames.length > 1)
           await new Promise<void>((resolve) =>
             setTimeout(resolve, chunk.interval),
           );
@@ -514,7 +498,7 @@ export default function Home() {
         setError(
           cause instanceof Error
             ? cause.message
-            : "Không thể xử lý. Kiểm tra AI Service và thử lại.",
+            : "Không thể xử lý. Kiểm tra Vision Engine và thử lại.",
         );
       }
     });
@@ -542,10 +526,6 @@ export default function Home() {
   const canStart = source === "camera" ? cameraUrl.trim().length > 0 : !!file;
 
   const modelOptions = model?.available_models ?? DEFAULT_MODELS;
-  const modelSelectItems = modelOptions.map((item) => ({
-    value: item.id,
-    label: item.name,
-  }));
   const activeModelId =
     model?.id ??
     modelOptions.find(
@@ -564,99 +544,8 @@ export default function Home() {
           : "Chờ nguồn dữ liệu";
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:overflow-hidden">
-      <header className="shrink-0 border-b bg-card">
-        <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-4 px-3 md:px-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <ScanLine className="size-4" />
-            </div>
-            <span className="text-sm font-semibold tracking-tight">
-              Traffic Vision
-            </span>
-            <Separator orientation="vertical" className="hidden h-4 sm:block" />
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              Phân loại phương tiện giao thông
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger
-                render={<div className="flex items-center" />}
-              >
-                <Select
-                  items={modelSelectItems}
-                  value={activeModelId}
-                  disabled={
-                    !connected || locked || switchingModel || !!sessionId
-                  }
-                  onValueChange={(value) => {
-                    if (value) void handleSwitchModel(value);
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Chọn mô hình YOLO"
-                    className="min-w-32 text-xs"
-                  >
-                    {switchingModel ? (
-                      <Spinner />
-                    ) : (
-                      <Cpu className="text-primary" />
-                    )}
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="end">
-                    <SelectGroup>
-                      {modelSelectItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </TooltipTrigger>
-              <TooltipContent>
-                {sessionId
-                  ? "Kết thúc phiên hiện tại trước khi đổi mô hình YOLO"
-                  : "Chuyển đổi mô hình YOLO đang chạy trên AI Service"}
-              </TooltipContent>
-            </Tooltip>
-
-            <Badge
-              variant={
-                connected === false
-                  ? "destructive"
-                  : connected
-                    ? "outline"
-                    : "secondary"
-              }
-              className={
-                connected
-                  ? "border-primary/30 bg-accent text-accent-foreground"
-                  : undefined
-              }
-            >
-              {connected === null ? (
-                <Spinner />
-              ) : connected ? (
-                <CheckCircle2 className="text-primary" />
-              ) : (
-                <AlertCircle />
-              )}
-              {connected === null
-                ? "Đang kiểm tra AI"
-                : connected
-                  ? "AI sẵn sàng"
-                  : "Chưa kết nối AI"}
-            </Badge>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1 flex-col gap-2.5 p-2.5 md:p-3 lg:overflow-hidden">
+    <div className="min-h-dvh bg-background">
+      <main className="mx-auto flex min-h-dvh w-full max-w-[1680px] flex-col gap-2.5 p-2.5 md:p-3 lg:h-dvh">
         <SourceToolbar
           source={source}
           file={file}
@@ -668,13 +557,17 @@ export default function Home() {
           running={running}
           isPending={isPending}
           framePending={framePending}
+          connected={connected}
           switchingModel={switchingModel}
+          activeModelId={activeModelId}
+          modelOptions={modelOptions}
           done={!!result?.done}
           canStart={canStart}
           fileInputRef={fileInputRef}
           onSourceChange={changeSource}
           onFileChoose={chooseFile}
           onCameraUrlChange={setCameraUrl}
+          onModelChange={(modelId) => void handleSwitchModel(modelId)}
           onLimitMinutesChange={setLimitMinutes}
           onLimitSecondsChange={setLimitSeconds}
           onTrackingChange={(checked) => {
@@ -834,9 +727,14 @@ export default function Home() {
             />
           </aside>
         </div>
-
-        <RecordsPanel records={records} onClear={clearRunRecords} />
       </main>
+
+      <section
+        className="mx-auto w-full max-w-[1680px] px-2.5 pb-6 md:px-3"
+        aria-label="Lịch sử so sánh hiệu năng"
+      >
+        <RecordsPanel records={records} onClear={clearRunRecords} />
+      </section>
     </div>
   );
 }

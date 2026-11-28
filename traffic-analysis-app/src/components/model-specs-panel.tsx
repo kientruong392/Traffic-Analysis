@@ -8,7 +8,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -47,6 +46,15 @@ export function ModelSpecsPanel({
     {
       label: "Đầu vào YOLO",
       value: model ? `${model.input_size} px` : "—",
+      loading: connected === null,
+    },
+    {
+      label: "Mô hình +3 xe",
+      value: model
+        ? model.extra_enabled
+          ? `${model.extra_input_size ?? 416}px · 1/${model.extra_stride ?? 4}f`
+          : "Tắt"
+        : "—",
       loading: connected === null,
     },
     {
@@ -93,7 +101,7 @@ export function ModelSpecsPanel({
           Thông số mô hình
         </CardTitle>
         <CardDescription className="text-xs">
-          Dữ liệu thực từ AI Service
+          Dữ liệu thực từ Vision Engine
         </CardDescription>
         <CardAction>
           <Badge
@@ -121,7 +129,10 @@ export function ModelSpecsPanel({
                   <TableCell
                     className={cn(
                       "py-1.5 pr-0 text-right text-xs font-medium tabular-nums",
-                      label === "Tracker" && value === "ByteTrack"
+                      (label === "Tracker" && value === "ByteTrack") ||
+                        (label === "Mô hình +3 xe" &&
+                          value !== "Tắt" &&
+                          value !== "—")
                         ? "text-primary"
                         : undefined,
                     )}
@@ -138,11 +149,6 @@ export function ModelSpecsPanel({
           </Table>
         </ScrollArea>
       </CardContent>
-
-      <CardFooter className="border-t text-xs text-muted-foreground">
-        FPS AI là tốc độ suy luận mỗi khung hình, không phải tốc độ phát trên
-        trình duyệt.
-      </CardFooter>
     </Card>
   );
 }

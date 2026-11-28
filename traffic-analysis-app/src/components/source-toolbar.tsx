@@ -3,6 +3,7 @@
 import type { RefObject } from "react";
 import {
   Camera,
+  Cpu,
   ImagePlus,
   Link2,
   Pause,
@@ -25,6 +26,14 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -34,7 +43,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { SourceType } from "@/lib/traffic";
+import type { ModelOption, SourceType } from "@/lib/traffic";
 
 type Props = {
   source: SourceType;
@@ -47,13 +56,17 @@ type Props = {
   running: boolean;
   isPending: boolean;
   framePending: boolean;
+  connected: boolean | null;
   switchingModel: boolean;
+  activeModelId: string;
+  modelOptions: ModelOption[];
   done: boolean;
   canStart: boolean;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onSourceChange: (value: string) => void;
   onFileChoose: (file: File | undefined) => void;
   onCameraUrlChange: (url: string) => void;
+  onModelChange: (modelId: string) => void;
   onLimitMinutesChange: (value: string) => void;
   onLimitSecondsChange: (value: string) => void;
   onTrackingChange: (checked: boolean) => void;
@@ -84,13 +97,17 @@ export function SourceToolbar({
   running,
   isPending,
   framePending,
+  connected,
   switchingModel,
+  activeModelId,
+  modelOptions,
   done,
   canStart,
   fileInputRef,
   onSourceChange,
   onFileChoose,
   onCameraUrlChange,
+  onModelChange,
   onLimitMinutesChange,
   onLimitSecondsChange,
   onTrackingChange,
@@ -101,7 +118,13 @@ export function SourceToolbar({
   const locked = running || isPending || framePending || switchingModel;
   const sourceLocked = locked || !!sessionId;
   const trackingDisabled = locked || source === "image";
+  const modelDisabled = !connected || sourceLocked;
   const busy = isPending || framePending;
+
+  const modelSelectItems = modelOptions.map((item) => ({
+    value: item.id,
+    label: item.name,
+  }));
 
   const accept =
     source === "image"
@@ -224,6 +247,43 @@ export function SourceToolbar({
             </>
           )}
         </div>
+
+        <Tooltip>
+          <TooltipTrigger render={<div className="flex shrink-0 items-center" />}>
+            <Select
+              items={modelSelectItems}
+              value={activeModelId}
+              disabled={modelDisabled}
+              onValueChange={(value) => {
+                if (value) onModelChange(value);
+              }}
+            >
+              <SelectTrigger
+                aria-label="Chọn mô hình YOLO"
+                className="min-w-34"
+              >
+                {switchingModel ? <Spinner /> : <Cpu className="text-primary" />}
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false} align="end">
+                <SelectGroup>
+                  {modelSelectItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </TooltipTrigger>
+          <TooltipContent>
+            {!connected
+              ? "Chưa kết nối được Vision Engine"
+              : sessionId
+                ? "Kết thúc phiên hiện tại trước khi đổi mô hình YOLO"
+                : "Chọn mô hình YOLO sử dụng để nhận diện"}
+          </TooltipContent>
+        </Tooltip>
 
         {source === "video" && (
           <Tooltip>

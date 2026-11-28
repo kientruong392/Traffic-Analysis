@@ -41,10 +41,10 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# PYTHON & AI SERVICE
+# PYTHON & VISION ENGINE
 
 # virtual environment
-ai-service/venv/
+vision-engine/venv/
 venv/
 ENV/
 .ultralytics/
@@ -55,13 +55,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# AI model weights
+# YOLO model weights (bỏ qua trọng số COCO gốc tự tải; giữ lại 3 trọng số mở rộng tự train)
 *.pt
+!vision-engine/weights/*_3extra.pt
 *.onnx
-ai-service/weights/
-
-# Temporary directory for video/image storage
-ai-service/temp_uploads/
 
 # Documentation
 *.pdf
