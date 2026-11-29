@@ -41,7 +41,7 @@
   1. **Ảnh tĩnh** (`JPG`, `PNG`, `WebP`, tối đa 50 MB).
   2. **Video tải lên** (`MP4`, `WebM`, `MOV`, `AVI`, tối đa 50 MB), có thể **đặt giới hạn thời lượng chạy (Phút : Giây)** để chuẩn hóa đoạn trích thử nghiệm.
   3. **Camera trực tiếp qua giao thức RTSP/RTSPS** (hỗ trợ xem trước frame đầu để vẽ vùng đếm trước khi chạy).
-- **Chuyển đổi nóng (Hot-switch) 3 thế hệ mô hình YOLO:** `YOLOv5nu`, `YOLOv8n`, `YOLO11n` trực tiếp từ giao diện web mà không cần khởi động lại dịch vụ.
+- **Chuyển đổi nóng (Hot-switch) 4 phiên bản đơn mô hình YOLO:** `YOLOv5nu`, `YOLOv8n`, `YOLO11n` (5 lớp COCO gốc) và `YOLO11n Extra` (8 lớp mở rộng tự huấn luyện trên Open Images V7) trực tiếp từ thanh công cụ mà không cần khởi động lại dịch vụ. Khi chọn 3 mô hình COCO, giao diện chỉ hiển thị 5 lớp xe cơ bản; khi chọn `YOLO11n Extra`, giao diện tự động mở rộng thêm 3 lớp `Cứu thương`, `Xe van`, `Taxi`.
 - **Vẽ vùng đếm ROI (Region of Interest)** tương tác bằng chuột ngay trên khung hình xem trước hoặc khi tạm dừng.
 - **Hai chế độ đếm phương tiện:**
   - **Cộng dồn theo ID duy nhất (`unique`)** khi bật ByteTrack: mỗi ID xe đi qua vùng ROI chỉ tính đúng 1 lần.
@@ -126,16 +126,16 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     actor User as Người dùng
-    participant FE as Header Select (page.tsx)
+    participant FE as SourceToolbar Select (page.tsx)
     participant SA as switchModelAction
     participant BE as detector.switch_model()
 
-    User->>FE: Chọn "YOLO11n" (hoặc "YOLOv5nu")
-    FE->>SA: switchModelAction("yolo11n")
-    SA->>BE: POST /model {"model_id": "yolo11n"}
-    BE->>BE: Giữ processing_lock<br/>Giải phóng model cũ + gc.collect() + cuda.empty_cache()<br/>Nạp YOLO(weights/yolo11n.pt) -> Chạy warm-up 1 frame<br/>Cập nhật model_info
-    BE-->>FE: Trả ModelInfo mới (id, name, parameters, device...)
-    FE->>FE: Cập nhật bảng Thông số mô hình & mở khóa UI
+    User->>FE: Chọn "YOLO11n Extra" (hoặc "YOLOv5nu" / "YOLO11n")
+    FE->>SA: switchModelAction("yolo11n_extra")
+    SA->>BE: POST /model {"model_id": "yolo11n_extra"}
+    BE->>BE: Giữ processing_lock<br/>Giải phóng model cũ + gc.collect() + cuda.empty_cache()<br/>Nạp YOLO(weights/yolo11n_extra.pt) -> Chạy warm-up 1 frame<br/>Cập nhật active_class_map & model_info (extra=True)
+    BE-->>FE: Trả ModelInfo mới (id, name, parameters, extra, vehicle_keys...)
+    FE->>FE: Cập nhật Thông số mô hình, bật/tắt 3 lớp Extra trên UI & mở khóa nút
 ```
 
 ---
@@ -152,8 +152,8 @@ Traffic-Analysis/
 │   ├── config.py                            # Tham số mô hình, danh sách model YOLO, ngưỡng, màu COCO
 │   ├── main.py                              # Khởi tạo FastAPI, lifespan dọn phiên, REST endpoints
 │   ├── requirements.txt                     # Thư viện Python (fastapi, uvicorn, ultralytics, opencv, lap)
-│   ├── weights/                             # Thư mục lưu toàn bộ trọng số YOLO (yolov5nu.pt, yolov8n.pt, yolo11n.pt)
-│   ├── temp_uploads/                        # Thư mục chứa file video tạm theo phiên (tự xóa khi đóng phiên)
+│   ├── weights/                             # Thư mục lưu trọng số YOLO (yolov5nu.pt, yolov8n.pt, yolo11n.pt, yolo11n_extra.pt)
+│   ├── temp_uploads/                        # Thư mục chứa file video tạm theo phiên (tự xóa khi đóng phiên & quét file mồ côi)
 │   ├── datasets/                            # Thư mục dữ liệu mẫu / thử nghiệm
 │   ├── .ultralytics/                        # Cấu hình Ultralytics lưu cục bộ trong dự án
 │   └── core/                                # Tầng xử lý lõi (tách biệt hoàn toàn khỏi FastAPI)
@@ -175,17 +175,17 @@ Traffic-Analysis/
         ├── app/
         │   ├── globals.css                  # Tailwind v4 + hệ token OKLCH (primary xanh lá, radius kỹ thuật)
         │   ├── layout.tsx                   # RootLayout (font Inter/Geist, lang="vi", TooltipProvider)
-        │   └── page.tsx                     # Trang chính: state điều phối, header chọn model, bố cục 3 cột + records
+        │   └── page.tsx                     # Trang chính: state điều phối, bố cục 3 cột 1 màn hình + bảng records phía dưới
         ├── lib/
         │   ├── traffic.ts                   # Kiểu dữ liệu TypeScript dùng chung & hằng số (MAX_RECORDS, DEFAULT_MODELS)
         │   ├── records-store.ts             # External store lưu lịch sử FIFO 10 record (RAM + localStorage)
         │   └── utils.ts                     # Re-export hàm gộp class cn()
         └── components/
             ├── frame-canvas.tsx             # Khung hiển thị ảnh/video HTML5 Canvas & vẽ vùng đếm ROI
-            ├── source-toolbar.tsx           # Thanh công cụ phía trên: chọn nguồn, tệp/URL, hẹn giờ video, ByteTrack, nút điều khiển
-            ├── vehicle-stats-panel.tsx      # Panel bên trái: tổng phương tiện & chi tiết 5 loại xe + thanh tỷ lệ
+            ├── source-toolbar.tsx           # Thanh công cụ phía trên: chọn nguồn, tệp/URL, chọn 4 model YOLO, hẹn giờ video, ByteTrack, nút điều khiển
+            ├── vehicle-stats-panel.tsx      # Panel bên trái: tổng phương tiện & chi tiết 5 hoặc 8 loại xe (động theo model) kèm vệt màu khớp OpenCV
             ├── model-specs-panel.tsx        # Panel bên phải: bảng 11 thông số thực từ Vision Engine
-            ├── records-panel.tsx            # Panel phía dưới: bảng lịch sử FIFO + so sánh % xanh/đỏ + Dialog xem lớn
+            ├── records-panel.tsx            # Panel phía dưới: bảng lịch sử FIFO 10 lượt + so sánh % xanh/đỏ (ẩn/hiện cột Extra theo model)
             └── ui/                          # 22 component chuẩn của shadcn/ui (base-luma / @base-ui/react)
                 ├── alert.tsx, badge.tsx, button.tsx, button-group.tsx, card.tsx,
                 ├── dialog.tsx, empty.tsx, field.tsx, input.tsx, input-group.tsx,
@@ -214,7 +214,7 @@ Traffic-Analysis/
 | :--- | :---: | :--- |
 | **Python** | `3.12` | Ngôn ngữ chạy Vision Engine. |
 | **FastAPI + Uvicorn** | ASGI | Cung cấp REST API, validate request qua Pydantic, quản lý tác vụ nền (`lifespan`). |
-| **Ultralytics** | `8.4.188` | Nạp và chạy thống nhất các mô hình `YOLOv5nu`, `YOLOv8n`, `YOLO11n` cùng `BYTETracker`. |
+| **Ultralytics** | `8.4.188` | Nạp và chạy thống nhất 4 mô hình `YOLOv5nu`, `YOLOv8n`, `YOLO11n`, `YOLO11n Extra` cùng `BYTETracker`. |
 | **PyTorch** | Tự chọn GPU/CPU | Tự động phát hiện `cuda:0` nếu có GPU NVIDIA, ngược lại chạy trên `cpu`. |
 | **OpenCV (`opencv-python`)** | — | Đọc video/RTSP (`VideoCapture`), resize khung hình, vẽ bounding box, `clipLine`, nén JPEG. |
 | **LAP (`lap >= 0.5.12`)** | — | Giải bài toán ghép cặp tuyến tính (Linear Assignment Problem) cho thuật toán ByteTrack. |
@@ -223,15 +223,17 @@ Traffic-Analysis/
 
 ## 5. Thuật toán & Nguyên lý hoạt động
 
-### 5.1. Phát hiện đối tượng với họ mô hình YOLO (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`)
-- Cả 3 mô hình trong hệ thống đều là mạng **phát hiện đối tượng một giai đoạn (One-Stage Object Detector)** kiến trúc **anchor-free** của Ultralytics (phiên bản `yolov5nu` có hậu tố `u` sử dụng đầu phát hiện anchor-free nâng cấp tương tự v8/11), nên dùng chung hoàn toàn một pipeline dự đoán và bộ 80 lớp COCO:
-  - **YOLOv5nu**: Bản nano nâng cấp từ thế hệ YOLOv5 (~2.6M tham số), tốc độ cao trên CPU.
-  - **YOLOv8n**: Backbone CSPDarknet cải tiến với khối `C2f`, decoupled head (~3.2M tham số), cân bằng tốt giữa tốc độ và độ ổn định.
-  - **YOLO11n**: Thế hệ mới hơn sử dụng khối `C3k2` và cơ chế attention không gian `C2PSA` (~2.6M tham số), tối ưu số tham số trong khi cải thiện độ chính xác nhận diện vật thể nhỏ.
+### 5.1. Phát hiện đối tượng với họ mô hình YOLO (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`, `YOLO11n Extra`)
+- Cả 4 phiên bản trong hệ thống đều là mạng **phát hiện đối tượng một giai đoạn (One-Stage Object Detector)** kiến trúc **anchor-free** của Ultralytics (`yolov5nu` có hậu tố `u` sử dụng đầu phát hiện anchor-free nâng cấp tương tự v8/11), vận hành trên cùng một pipeline đơn mô hình:
+  - **YOLOv5nu** (`2,65 triệu` tham số, COCO 2017 — 5 lớp): Bản nano nâng cấp từ YOLOv5, tốc độ cao trên CPU.
+  - **YOLOv8n** (`3,16 triệu` tham số, COCO 2017 — 5 lớp): Backbone CSPDarknet cải tiến với khối `C2f`, decoupled head, cân bằng tốt giữa tốc độ và độ ổn định (mô hình mặc định).
+  - **YOLO11n** (`2,62 triệu` tham số, COCO 2017 — 5 lớp): Thế hệ mới dùng khối `C3k2` và cơ chế attention không gian `C2PSA`, tối ưu tham số và đạt mAP COCO cao nhất trong 3 bản gốc.
+  - **YOLO11n Extra** (`2,61 triệu` tham số, Open Images V7 — 8 lớp): Đơn mô hình 8 lớp tự huấn luyện từ nền `YOLO11n` (`weights/yolo11n_extra.pt`, được commit trong Git qua `.gitignore`), nhận diện thêm `ambulance`, `van`, `taxi` mà không cần chạy ghép 2 mô hình.
 - **Tham số suy luận cố định để so sánh công bằng:**
   - `imgsz = 640` (ảnh đầu vào được letterbox về cạnh 640 px trong YOLO).
   - `conf = 0.25` (loại bỏ các dự đoán có độ tin cậy dưới 25%).
-  - `classes = [1, 2, 3, 5, 7]` (chỉ giữ lại 5 lớp phương tiện giao thông, bỏ qua người đi bộ, đèn giao thông…).
+  - `agnostic_nms = True` (triệt tiêu khung chồng lấn kể cả khác nhãn, tránh 1 xe đồng thời mang 2 nhãn như `car` + `truck` hay `van` + `truck`).
+  - `classes = list(active_class_map)`: `[1, 2, 3, 5, 7]` với 3 bản COCO 5 lớp, hoặc `[0, 1, 2, 3, 4, 5, 6, 7]` với `YOLO11n Extra`.
 - **Cơ chế Warm-up & Chạy đơn mô hình (Single-Model Pipeline):**
   - Ngay khi khởi động hoặc sau khi chuyển model, `_load_model()` chạy trước 1 lần `predict()` trên khung hình đen `640×640` để ép PyTorch/CUDA/CPU khởi tạo kernel trước.
   - Cả 3 model COCO 5 lớp (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) và model mở rộng 8 lớp (`YOLO11n Extra` — `yolo11n_extra.pt`) đều chạy **1 mô hình duy nhất** ở `640px` với `agnostic_nms=True`, không bị tụt FPS và không cần luật ghi đè giữa 2 model.
@@ -244,7 +246,8 @@ Traffic-Analysis/
   2. **Liên kết hai giai đoạn (Two-stage Association):**
      - *Vòng 1:* Ghép các khung phát hiện có độ tin cậy cao với các track đang hoạt động dựa trên IoU (thông qua thuật toán ghép cặp tuyến tính từ thư viện `lap`).
      - *Vòng 2:* Với các track chưa ghép được ở vòng 1 (thường do xe bị xe khác che khuất một phần khiến confidence giảm), ByteTrack tận dụng tiếp các khung phát hiện có độ tin cậy thấp để duy trì liên tục `track_id` thay vì tạo ID mới.
-  3. Trong dự án này, mỗi phiên (`VideoSession`) sở hữu một thể hiện `VehicleTracker` riêng biệt (chứa `BYTETracker`, `counts`, `counted_ids`, `previous_centers`), đảm bảo các phiên khác nhau không bao giờ bị lẫn ID.
+  3. Trong dự án này, mỗi phiên (`VideoSession`) sở hữu một thể hiện `VehicleTracker` riêng biệt (chứa `BYTETracker`, `counts`, `counted_classes`, `track_class_votes`, `previous_centers`), đảm bảo các phiên khác nhau không bao giờ bị lẫn ID.
+  4. **Bỏ phiếu nhãn ổn định (`track_class_votes`) & cập nhật hồi tố (`counted_classes`):** Mỗi khi `track_id` xuất hiện ở frame mới, độ tin cậy `score` được cộng dồn vào lớp tương ứng trong `track_class_votes[track_id]` và nhãn thắng cuộc là lớp có tổng điểm lớn nhất. Nếu lớp đồng thuận của một `track_id` đã đếm thay đổi ở các frame rõ hơn, bộ đếm tự trừ 1 ở lớp cũ và cộng 1 ở lớp mới mà không đếm trùng ID.
 
 ### 5.3. Thuật toán vùng đếm ROI & Chống bỏ sót xe chạy nhanh (`center_crosses_roi`)
 1. **Chuẩn hóa tọa độ ROI:** Trên trình duyệt, khung vẽ ROI lưu dưới dạng tỉ lệ chuẩn hóa `[x1, y1, x2, y2] ∈ [0, 1]`. Khi về backend, `pixel_roi()` quy đổi sang tọa độ pixel thực tế theo kích thước ảnh `(width, height)` đã resize. Cách này đảm bảo vùng ROI khớp tuyệt đối bất kể màn hình lớn hay nhỏ.
@@ -253,7 +256,7 @@ Traffic-Analysis/
    - Nếu $C_t$ nằm bên trong hình chữ nhật ROI → `in_roi = True`.
    - **Xử lý trường hợp xe chạy quá nhanh (Tunnelling):** Nếu giữa frame $t-1$ và frame $t$, xe phóng qua một vùng ROI hẹp sao cho cả tâm trước $C_{t-1}$ và tâm hiện tại $C_t$ đều nằm ngoài ROI, hàm gọi `cv2.clipLine(rectangle, previous_center, current_center)` (thuật toán cắt đoạn Cohen–Sutherland/Liang–Barsky trong OpenCV). Nếu đoạn thẳng nối $C_{t-1} \rightarrow C_t$ cắt qua hình chữ nhật ROI thì vẫn xác nhận `in_roi = True`.
 3. **Quy tắc cộng dồn duy nhất:**
-   - Khi `tracking = True`: Nếu `in_roi == True` và `track_id not in state.counted_ids`, tăng `counts[class_name] += 1` và thêm `track_id` vào tập `counted_ids`. Nhờ đó, kể cả xe dừng lâu trong ROI hay quay lại ROI vẫn chỉ tính đúng **1 lần**.
+   - Khi `tracking = True`: Nếu `in_roi == True` và `track_id not in state.counted_classes`, tăng `counts[class_name] += 1` và ghi `state.counted_classes[track_id] = class_name`. Nhờ đó, kể cả xe dừng lâu trong ROI hay quay lại ROI vẫn chỉ tính đúng **1 lần**, đồng thời hỗ trợ điều chỉnh lớp hồi tố khi kết quả bỏ phiếu thay đổi.
    - Khi `tracking = False` (hoặc ảnh tĩnh): Khởi tạo `counts = empty_counts()` ở mỗi frame và cộng tất cả xe có `in_roi == True` tại thời điểm đó.
    - Khi người dùng đổi ROI hoặc bật/tắt ByteTrack giữa chừng: backend phát hiện `session.options != options`, tự động tạo `VehicleTracker()` mới (reset bộ đếm) nhưng **giữ nguyên vị trí frame hiện tại của video**.
 
@@ -274,7 +277,7 @@ Traffic-Analysis/
   $$\text{effective\_total} = \min(\text{raw\_total},\ \text{max\_frames})$$
 - **Tại sao tính theo `source_fps` thay vì đồng hồ thực (`setTimeout`)?**
   - Nếu dùng đồng hồ thực 10 giây, model nhanh sẽ xử lý được nhiều frame hơn model chậm → hai model không chạy trên cùng một đoạn video, không thể so sánh số xe hay hiệu năng công bằng.
-  - Khi quy đổi sang `max_frames`, mọi model (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`) đều xử lý **chính xác cùng một tập khung hình** (ví dụ đúng 300 frame của 10 giây đầu video 30 FPS). Nếu video thực tế ngắn hơn giới hạn đặt (ví dụ video 6 giây nhưng đặt 10 giây), vòng đọc gặp EOF trước và tự động dừng gọn gàng (`done = True`).
+  - Khi quy đổi sang `max_frames`, mọi model (`YOLOv5nu`, `YOLOv8n`, `YOLO11n`, `YOLO11n Extra`) đều xử lý **chính xác cùng một tập khung hình** (ví dụ đúng 1.500 frame của 1 phút đầu video 25 FPS). Nếu video thực tế ngắn hơn giới hạn đặt, vòng đọc gặp EOF trước và tự động dừng gọn gàng (`done = True`).
 
 ### 5.6. Lưu trữ FIFO 10 Record & Công thức so sánh hiệu năng
 - **Cấu trúc hàng đợi FIFO (`MAX_RECORDS = 10`):**
@@ -301,9 +304,12 @@ Traffic-Analysis/
 ### 6.1. Cấu hình hệ thống — [config.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/config.py)
 | Hằng số / Hàm | Giá trị mặc định | Ý nghĩa |
 | :--- | :--- | :--- |
-| `AVAILABLE_MODELS` | `yolov5nu`, `yolov8n`, `yolo11n` | Danh sách trắng các mô hình được phép chuyển đổi (chống path traversal). |
+| `COCO_VEHICLE_CLASSES` | `{1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}` | Bảng ánh xạ 5 lớp phương tiện chuẩn COCO cho `YOLOv5nu`, `YOLOv8n`, `YOLO11n`. |
+| `EXTRA_VEHICLE_CLASSES` | `{0..7}` (5 lớp gốc + `ambulance`, `van`, `taxi`) | Bảng ánh xạ 8 lớp cho mô hình tự huấn luyện `YOLO11n Extra`. |
+| `VEHICLE_COLORS` | Dict 8 màu BGR theo tên lớp | Bảng màu chuẩn vẽ khung OpenCV, đồng bộ mã Hex với thanh thống kê bên Frontend. |
+| `AVAILABLE_MODELS` | `yolov5nu`, `yolov8n`, `yolo11n`, `yolo11n_extra` | Danh sách trắng 4 mô hình được phép chuyển đổi (kèm `filename`, `classes`, `extra`). |
 | `DEFAULT_MODEL_ID` | `"yolov8n"` | Mô hình nạp mặc định khi khởi động service. |
-| `WEIGHTS_DIR` | `vision-engine/weights` | Thư mục lưu các file `.pt` tải bổ sung. |
+| `WEIGHTS_DIR` | `vision-engine/weights` | Thư mục lưu các file trọng số `.pt` (trong đó `yolo11n_extra.pt` được theo dõi trong Git). |
 | `MAX_UPLOAD` | `50 * 1024 * 1024` (50 MB) | Giới hạn dung lượng ảnh/video tải lên. |
 | `CHUNK_FRAMES` | `4` | Số frame xử lý mỗi batch cho video. |
 | `SESSION_TTL` | `900` giây (15 phút) | Thời gian hết hạn phiên không có truy cập. |
@@ -322,13 +328,15 @@ Traffic-Analysis/
 | Thành phần / Hàm | Chức năng chi tiết |
 | :--- | :--- |
 | `processing_lock` | Khóa `threading.Lock()` bảo vệ toàn bộ thao tác nạp/đổi model và chạy suy luận để không xảy ra xung đột đồng thời trên GPU/CPU. |
-| `get_model_info()` | Trả bản sao dictionary thông tin model hiện tại (`id`, `name`, `parameters`, `device`, `input_size`, `confidence`, `classes`, `available_models`). |
-| `_load_model(model_id)` | Kiểm tra `model_id`, tải/nạp `YOLO(weight_path)` lên `device`, chạy warm-up 1 frame `640×640`, cập nhật `model` và `model_info` (mutate in-place để mọi tham chiếu luôn đồng bộ). |
+| `active_class_map` | Bảng ánh xạ lớp đang kích hoạt (`COCO_VEHICLE_CLASSES` hoặc `EXTRA_VEHICLE_CLASSES`) cập nhật đồng bộ mỗi khi đổi model. |
+| `get_model_info()` | Trả bản sao dictionary thông tin model hiện tại (`id`, `name`, `parameters`, `device`, `input_size`, `confidence`, `classes`, `vehicle_keys`, `extra`, `available_models`). |
+| `_load_model(model_id)` | Kiểm tra `model_id` (trả `404` rõ ràng nếu chọn `yolo11n_extra` mà thiếu file trọng số), nạp `YOLO(weight_path)` lên `device`, chạy warm-up 1 frame `640×640`, cập nhật `model`, `active_class_map` và `model_info`. |
 | `switch_model(model_id)` | Giữ `processing_lock`, bỏ qua nếu đang dùng đúng model; ngược lại giải phóng model cũ (`del` + `gc.collect()` + `torch.cuda.empty_cache()`), gọi `_load_model(model_id)`. Nếu lỗi sẽ tự **rollback** nạp lại model cũ. |
 | `resize_frame(frame)` | Giữ nguyên tỉ lệ khung hình, thu nhỏ nếu cạnh lớn hơn `MAX_FRAME_SIZE = 1280`. |
 | `encode_frame(frame, quality)` | Mã hóa ma trận OpenCV BGR sang JPEG rồi chuyển thành chuỗi `data:image/jpeg;base64,...`. |
-| `annotate_frame(frame, prediction, options, tracker)` | Gọi `track_and_count()`, vẽ hình chữ nhật bbox, tâm phương tiện (xanh ngọc nếu nằm trong ROI) và nhãn `#ID class score%`, sau đó đóng gói JSON trả về. |
-| `analyze_frames(frames, options, tracker)` | Đo thời gian tổng `perf_counter()`, resize tất cả frame, chạy `model.predict(frames)` theo batch, gọi `annotate_frame()` tuần tự cho từng frame để giữ đúng thứ tự ByteTrack, tính `processing_fps = len(frames) / elapsed`. |
+| `_place_label_rect()` / `_draw_label()` | Vẽ nhãn nền đặc đồng màu khung (tự chọn chữ đen/trắng theo độ sáng luminance) và tự dời vị trí hộp nhãn để không đè chữ khi các phương tiện đứng sát nhau. |
+| `annotate_frame(frame, prediction, options, tracker)` | Gọi `track_and_count(..., class_map=active_class_map)`, vẽ hình chữ nhật bbox, tâm phương tiện (xanh ngọc nếu nằm trong ROI) và nhãn `#ID class score%`, sau đó đóng gói JSON trả về. |
+| `analyze_frames(frames, options, tracker)` | Đo thời gian tổng `perf_counter()`, resize tất cả frame, chạy `model.predict(frames, classes=list(active_class_map), agnostic_nms=True)` theo batch, gọi `annotate_frame()` tuần tự cho từng frame, tính `processing_fps = len(frames) / elapsed`. |
 | `analyze_image(data, roi)` | Kiểm tra dung lượng, giải mã ảnh từ bytes (`cv2.imdecode`), chạy `analyze_frames()` trong `processing_lock` với `tracking=False`. |
 
 ### 6.4. Theo dõi & Đếm phương tiện — [core/tracker.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/core/tracker.py)
@@ -336,30 +344,31 @@ Traffic-Analysis/
 | :--- | :--- |
 | `ROI` (Pydantic `BaseModel`) | Validate 4 tọa độ `x1, y1, x2, y2 ∈ [0, 1]` và đảm bảo `x1 < x2`, `y1 < y2`. |
 | `AnalysisOptions` (Pydantic `BaseModel`) | Chứa `roi: ROI | None` và `tracking: bool`. |
-| `VehicleTracker` (dataclass) | Trạng thái riêng của mỗi phiên: `byte_tracker`, `counts`, `counted_ids`, `previous_centers`. |
+| `VehicleTracker` (dataclass) | Trạng thái riêng của mỗi phiên: `byte_tracker`, `counts` (đủ 8 khóa phương tiện), `counted_classes` (`track_id -> class_name`), `track_class_votes` (`track_id -> {class_name: sum_score}`), `previous_centers`. |
 | `new_tracker()` | Nạp cấu hình chuẩn `bytetrack.yaml` của Ultralytics và khởi tạo `BYTETracker`. |
 | `pixel_roi(roi, width, height)` | Đổi ROI chuẩn hóa `[0, 1]` sang tọa độ pixel `(left, top, right, bottom)` (hoặc toàn khung nếu `roi is None`). |
 | `center_crosses_roi(center, previous, rectangle)` | Kiểm tra tâm nằm trong ROI hoặc đoạn `previous → center` cắt ROI qua `cv2.clipLine`. |
-| `track_and_count(boxes, frame, options, state)` | Cập nhật ByteTrack (nếu bật) hoặc dùng trực tiếp detection thô; duyệt từng xe, kiểm tra ROI, cập nhật bộ đếm và trả `(vehicles, counts.copy())`. |
+| `track_and_count(boxes, frame, options, state, class_map)` | Cập nhật ByteTrack (nếu bật) hoặc dùng trực tiếp detection thô; ánh xạ lớp theo `class_map`, bỏ phiếu lớp ổn định theo trọng số tin cậy, kiểm tra ROI, cập nhật hồi tố `counted_classes` và trả `(vehicles, counts.copy())`. |
 
 ### 6.5. Quản lý phiên Video & RTSP — [core/stream_reader.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/core/stream_reader.py)
 | Thành phần / Hàm | Chức năng chi tiết |
 | :--- | :--- |
 | `CameraGrabber` (class) | Luồng nền daemon (`rtsp-grabber`) độc quyền mở, đọc và giải phóng `cv2.VideoCapture` cho luồng RTSP với `CAP_PROP_BUFFERSIZE = 1` và timeout 5 giây. Cung cấp `wait_first_frame(timeout=7.0)` để lấy ảnh xem trước, `get_latest(last_seq, timeout=5.0)` để luôn trả frame mới nhất (không xử lý trùng frame), và `stop()` để dừng an toàn. |
 | `VideoSession` (dataclass) | Lưu `options`, `capture` (cho video), `camera_grabber` & `last_camera_seq` (cho RTSP), `camera`, `temp_path`, `tracker`, `frame_index`, `total_frames`, `max_frames`, `source_fps`, `pending_frame`, `last_access`. |
+| `_unlink_temp()` / `uploading_paths` | Xóa file tạm an toàn trên Windows (thử lại 3 lần kèm `gc.collect()` khi OpenCV vừa nhả handle) và bảo vệ các file đang upload khỏi tác vụ quét nền. |
 | `open_session(...)` | Tạo phiên video: kiểm tra `MAX_SESSIONS`, đọc frame đầu tiên, tính `max_frames` & `effective_total` từ `max_duration_sec`, sinh `session_id = uuid4().hex`, giữ `pending_frame` và trả ảnh preview. Tự giải phóng tài nguyên nếu xảy ra lỗi. |
 | `open_video(source, filename, options, max_duration_sec)` | Kiểm tra đuôi file hợp lệ, ghi stream từng 1 MB ra `NamedTemporaryFile` trong `temp_uploads/` (tránh tốn RAM), kiểm tra quá 50 MB, mở `cv2.VideoCapture`. |
 | `open_camera(url, options)` | Kiểm tra scheme `rtsp://` hoặc `rtsps://`, khởi chạy `CameraGrabber(url)` **bên ngoài `processing_lock`** (không làm treo các phiên khác khi đang kết nối mạng), chờ frame đầu qua `wait_first_frame()` rồi đăng ký phiên `VideoSession`. |
 | `next_frames(session_id, options)` | Cập nhật `last_access`; reset `VehicleTracker` nếu `options` thay đổi. Với **camera**: lấy thẳng 1 frame live mới nhất qua `camera_grabber.get_latest(last_camera_seq)`. Với **video**: tính số frame còn được phép đọc theo `max_frames`, đọc tối đa `CHUNK_FRAMES`, peek trước 1 frame để nhận diện chính xác EOF. Cuối cùng gọi `analyze_frames()` và trả frame cuối kèm `earlier_frames`. Tự đóng phiên khi `done=True` hoặc có lỗi. |
-| `close_session` / `stop_session` / `close_all_sessions` | Gọi `camera_grabber.stop()` (nếu là camera), giải phóng `VideoCapture` (nếu là video) và xóa file video tạm an toàn trong `processing_lock`. |
-| `cleanup_expired_sessions` / `cleanup_loop` | Tác vụ bất đồng bộ chạy nền mỗi 30 giây, tự động đóng các phiên quá `SESSION_TTL` (15 phút). |
+| `close_session` / `stop_session` / `close_all_sessions` | Gọi `camera_grabber.stop()` (nếu là camera), giải phóng `VideoCapture` (nếu là video), xóa file video tạm qua `_unlink_temp()` và quét sạch file mồ côi. |
+| `cleanup_orphaned_uploads` / `cleanup_expired_sessions` / `cleanup_loop` | Quét dọn file mồ côi trong `temp_uploads/` ngay khi khởi động, định kỳ mỗi 30 giây cùng các phiên quá `SESSION_TTL` (15 phút), và khi tắt ứng dụng. |
 
 ### 6.6. REST API Endpoints — [main.py](file:///d:/.Projects/Traffic-Analysis/vision-engine/main.py)
 | Method | Endpoint | Đầu vào | Đầu ra / Mục đích |
 | :---: | :--- | :--- | :--- |
 | `GET` | `/` | — | Kiểm tra nhanh service đang chạy và tên model hiện tại. |
-| `GET` | `/health` | — | Trả `ModelInfo` đầy đủ (kèm `available_models`) cho Frontend. |
-| `POST` | `/model` | JSON `{ "model_id": "yolov5nu" \| "yolov8n" \| "yolo11n" }` | Đổi mô hình YOLO đang active và trả `ModelInfo` mới. |
+| `GET` | `/health` | — | Trả `ModelInfo` đầy đủ (kèm `extra`, `vehicle_keys`, `available_models`) cho Frontend. |
+| `POST` | `/model` | JSON `{ "model_id": "yolov5nu" \| "yolov8n" \| "yolo11n" \| "yolo11n_extra" }` | Đổi mô hình YOLO đang active và trả `ModelInfo` mới. |
 | `POST` | `/process-image` | Multipart `file`, `roi` (JSON string) | Phân tích 1 ảnh tĩnh, trả `AnalysisResult` (`done: true`). |
 | `POST` | `/sessions/video` | Multipart `file`, `roi`, `tracking`, `max_duration_sec` (tùy chọn) | Tạo phiên video, trả `session_id` + frame preview đầu tiên. |
 | `POST` | `/sessions/camera` | JSON `{ url, roi, tracking }` | Kết nối camera RTSP, trả `session_id` + frame preview đầu tiên. |
@@ -405,10 +414,10 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 | File component | Vai trò & Đặc điểm kỹ thuật |
 | :--- | :--- |
 | [frame-canvas.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/frame-canvas.tsx) | Vẽ khung hình ở độ phân giải gốc lên `<canvas>` và co giãn bằng CSS (`max-h-full max-w-full`). Dùng Pointer Events (`setPointerCapture`) cho thao tác kéo vẽ ROI mượt trên cả chuột và cảm ứng, lọc thao tác nhấp nhầm (`width > 1% && height > 1%`). Khi chưa có nguồn hiển thị shadcn `Empty` có nút chọn tệp trực tiếp. |
-| [source-toolbar.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/source-toolbar.tsx) | Thanh nguồn & điều khiển đặt trên cùng: `Tabs` chọn nguồn (`Ảnh / Video / Camera RTSP`), `InputGroup` chọn tệp hoặc nhập URL RTSP, 2 ô nhập giới hạn thời gian video (`Phút : Giây`, tự làm sạch ký tự số và giới hạn giây `0–59`), `Switch` bật/tắt ByteTrack, và `ButtonGroup` điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`). |
-| [vehicle-stats-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/vehicle-stats-panel.tsx) | Cột bên trái: hiển thị tổng số phương tiện, badge chế độ đếm (`Cộng dồn` / `Theo frame`) và danh sách 5 loại xe dùng `ItemGroup` + `Progress` thể hiện tỉ lệ `%` từng loại. |
+| [source-toolbar.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/source-toolbar.tsx) | Thanh nguồn & điều khiển đặt trên cùng: `Tabs` chọn nguồn (`Ảnh / Video / Camera RTSP`), `InputGroup` chọn tệp hoặc nhập URL RTSP, dropdown `Select` chọn 4 mô hình YOLO (`YOLOv5nu / YOLOv8n / YOLO11n / YOLO11n Extra`), 2 ô nhập giới hạn thời gian video (`Phút : Giây`, tự làm sạch ký tự số và giới hạn giây `0–59`), `Switch` bật/tắt ByteTrack, và `ButtonGroup` điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`). |
+| [vehicle-stats-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/vehicle-stats-panel.tsx) | Cột bên trái: hiển thị tổng số phương tiện, badge chế độ đếm (`Cộng dồn` / `Theo frame`) và danh sách loại xe động theo `showExtra` (5 lớp COCO gốc hoặc 8 lớp khi chọn `YOLO11n Extra`), dùng `ItemGroup` + `Progress` và vệt màu cạnh trái khớp chính xác màu khung OpenCV. |
 | [model-specs-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/model-specs-panel.tsx) | Cột bên phải: hiển thị bảng 11 thông số thực từ Vision Engine (`Mô hình`, `Số tham số`, `Thiết bị`, `Đầu vào YOLO`, `Ngưỡng tin cậy`, `Tracker`, `Độ phân giải`, `Thời gian YOLO`, `Tốc độ xử lý AI`, `FPS nguồn`, `Xe / khung hình`) bằng shadcn `Table` + `Skeleton` lúc đang kiểm tra kết nối. |
-| [records-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/records-panel.tsx) | Dải phía dưới: hiển thị bảng lịch sử FIFO (`records.length/10`) kèm component `DeltaIndicator` so sánh từng chỉ số với lượt trước (`↑ +%` màu xanh, `↓ -%` màu đỏ). Hỗ trợ **Thu gọn / Hiện bảng**, **Mở rộng** xem toàn màn hình qua shadcn `Dialog` và nút **Xóa tất cả**. |
+| [records-panel.tsx](file:///d:/.Projects/Traffic-Analysis/traffic-analysis-app/src/components/records-panel.tsx) | Dải phía dưới toàn chiều rộng: hiển thị bảng lịch sử FIFO (`records.length/10`) kèm component `DeltaIndicator` so sánh từng chỉ số với lượt trước (`↑ +%` màu xanh, `↓ -%` màu đỏ), tự động ẩn/hiện 3 cột Extra theo mô hình đang chọn hoặc dữ liệu đã ghi, kèm nút **Xóa tất cả**. |
 
 ---
 
@@ -417,7 +426,7 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 - **Bố cục Workbench 1 màn hình + Khu vực lịch sử cuộn phía dưới:**
   - **Không dùng thanh header cố định** để tối đa hóa không gian quan sát cho khu vực phân tích.
   - **Màn hình đầu tiên (`lg:h-dvh`)**:
-    - **SourceToolbar (trên cùng)**: Chọn nguồn (`Ảnh / Video / Camera RTSP`), chọn tệp hoặc nhập URL RTSP, dropdown `Select` chọn mô hình YOLO (`YOLOv5nu / YOLOv8n / YOLO11n`) đặt ngay cạnh ô nhập media, đặt thời lượng video (`Phút : Giây`), công tắc `ByteTrack` và nhóm nút điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`).
+    - **SourceToolbar (trên cùng)**: Chọn nguồn (`Ảnh / Video / Camera RTSP`), chọn tệp hoặc nhập URL RTSP, dropdown `Select` chọn 4 mô hình YOLO (`YOLOv5nu / YOLOv8n / YOLO11n / YOLO11n Extra`) đặt ngay cạnh ô nhập media, đặt thời lượng video (`Phút : Giây`), công tắc `ByteTrack` và nhóm nút điều khiển (`Kết thúc / Tạm dừng / Bắt đầu`).
     - **Không gian chính 3 cột (`grid-cols-[276px_minmax(0,1fr)_268px]` → `xl:grid-cols-[296px_minmax(0,1fr)_288px]`):**
       - Trái: Thống kê phương tiện.
       - Giữa: Khung hình giám sát + thanh trạng thái ROI & tiến độ video.
@@ -442,7 +451,7 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 3. **Chống rò rỉ tài nguyên (Memory / File / GPU Leak):**
    - `URL.revokeObjectURL()` được gọi mỗi khi đổi file, đổi nguồn hoặc unmount component.
    - Phần tử `<video>` xem trước được hủy sự kiện và reset `src` ngay sau khi trích thumbnail.
-   - Video upload tạm trong `temp_uploads/` luôn bị xóa trong `close_session()`, khối `except`, tác vụ dọn TTL mỗi 30 giây và khi `lifespan` của FastAPI tắt.
+   - Video upload tạm trong `temp_uploads/` luôn bị xóa an toàn qua `_unlink_temp()` (thử lại ngắn khi Windows/OpenCV vừa nhả file handle) trong `close_session()`, khối `except`, tác vụ quét file mồ côi lúc khởi động / định kỳ mỗi 30 giây (bảo vệ file đang ghi qua `uploading_paths`) và khi `lifespan` của FastAPI tắt.
    - Với phiên RTSP, `CameraGrabber` tự mở, đọc và gọi `capture.release()` trong khối `finally` trên **cùng một luồng daemon**, dừng sạch qua `_stop_event` để tránh lỗi truy cập đa luồng vào đối tượng OpenCV/FFmpeg C++.
    - Chuyển đổi model chủ động gọi `gc.collect()` và `torch.cuda.empty_cache()`.
 4. **Tránh Race Condition:**
@@ -456,7 +465,7 @@ Chạy hoàn toàn trên máy chủ Next.js (`"use server"`), đọc `process.en
 ### 10.1. Yêu cầu môi trường
 - **Node.js** `>= 20.9` kèm `npm`
 - **Python** `3.12`
-- Kết nối Internet ở lần chạy đầu (hoặc lần đầu chuyển sang `YOLOv5nu` / `YOLO11n`) để Ultralytics tải file trọng số `.pt`.
+- Kết nối Internet ở lần chạy đầu (hoặc lần đầu chuyển sang `YOLOv5nu` / `YOLO11n`) để Ultralytics tải 3 file trọng số COCO `.pt` vào `vision-engine/weights/`; riêng `yolo11n_extra.pt` đã được lưu sẵn trong repository (qua ngoại lệ `!vision-engine/weights/yolo11n_extra.pt` trong `.gitignore`).
 
 ### 10.2. Cài đặt & Cấu hình (PowerShell trên Windows)
 ```powershell
@@ -483,13 +492,12 @@ if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
   npm run dev
   ```
 
-### 10.4. Quy trình chuẩn để so sánh hiệu năng `YOLOv5nu` vs `YOLOv8n` vs `YOLO11n`
-1. Chuyển sang tab **Video**, chọn 1 video giao thông mẫu.
-2. Nhập giới hạn thời gian chạy (ví dụ `00 ph : 10 giây`), vẽ cố định 1 vùng **ROI** (hoặc để toàn khung) và giữ nguyên trạng thái **ByteTrack**.
-3. Chọn mô hình **`YOLOv5nu`** trên thanh header → bấm **Bắt đầu** → chờ tự dừng sau đúng 10 giây (hệ thống tự ghi **Lượt #1 — Mốc**).
-4. Đổi mô hình sang **`YOLOv8n`** (giữ nguyên video, ROI và thời gian `00:10`) → bấm **Phân tích lại** → chờ tự dừng (**Lượt #2** tự so sánh `%` với `YOLOv5nu`).
-5. Đổi mô hình sang **`YOLO11n`** → bấm **Phân tích lại** → chờ tự dừng (**Lượt #3** tự so sánh `%` với `YOLOv8n`).
-6. Bấm **Mở rộng** trên bảng **Lịch sử so sánh hiệu năng** để xem toàn màn hình hoặc đối chiếu số liệu cho báo cáo.
+### 10.4. Quy trình chuẩn để so sánh hiệu năng 4 phiên bản (`YOLOv5nu` · `YOLOv8n` · `YOLO11n` · `YOLO11n Extra`)
+1. Chuyển sang tab **Video**, chọn 1 video giao thông mẫu (tối đa 50 MB).
+2. Nhập giới hạn thời gian chạy (ví dụ `01 ph : 00 giây`), vẽ cố định 1 vùng **ROI** (hoặc để toàn khung) và giữ nguyên trạng thái **ByteTrack**.
+3. Chọn mô hình **`YOLOv5nu`** trên thanh công cụ → bấm **Bắt đầu** → chờ tự dừng khi đủ thời lượng (hệ thống tự ghi **Lượt #1 — Mốc**).
+4. Lần lượt chuyển sang **`YOLOv8n`**, **`YOLO11n`** và **`YOLO11n Extra`** (giữ nguyên video, ROI và thời lượng) → bấm **Phân tích lại** → hệ thống tự ghi các lượt kế tiếp và tính chênh lệch `%` so với lượt liền trước.
+5. Cuộn xuống bảng **Lịch sử so sánh hiệu năng** phía dưới để đối chiếu FPS, thời gian suy luận (ms), tổng lượt xe và chi tiết 5 lớp cơ bản / 3 lớp mở rộng (Cứu thương, Xe van, Taxi).
 
 ### 10.5. Kiểm thử nhanh luồng Camera RTSP cục bộ (bằng Docker)
 ```powershell
@@ -508,13 +516,14 @@ Sau đó dán `rtsp://127.0.0.1:8554/traffic` vào tab **Camera RTSP**, bấm **
 ## 11. Hạn chế hiện tại & Hướng phát triển
 
 ### Hạn chế hiện tại
-- **Mô hình pretrained COCO:** Chưa tinh chỉnh (fine-tune) riêng trên đặc thù giao thông Việt Nam (mật độ xe máy dày đặc, xe ba gác, xe đạp điện, điều kiện ban đêm/mưa lớn).
+- **Đánh đổi giữa 3 mô hình COCO 5 lớp và `YOLO11n Extra` 8 lớp:** 3 bản COCO gốc có độ phủ (recall) rất cao trên 5 lớp cơ bản (kể cả xe nhỏ ở xa, góc camera cao) nhưng không có nhãn xe cứu thương, xe van, taxi. Ngược lại, `YOLO11n Extra` mở rộng thêm được 3 lớp mới với tốc độ đơn mô hình tương đương, nhưng do tập huấn luyện Open Images V7 (~5.000–6.000 ảnh, chủ yếu góc ngang tầm mắt) nhỏ hơn COCO 2017 (~118.287 ảnh) nên độ nhạy trên 5 lớp cơ bản và xe ở xa thấp hơn đáng kể.
+- **Đặc thù giao thông Việt Nam:** Chưa tinh chỉnh riêng trên dữ liệu đường phố Việt Nam (mật độ xe máy dày đặc, xe ba gác, xe đạp điện, điều kiện ban đêm/mưa lớn).
 - **Truyền khung hình bằng HTTP + JPEG Base64:** Phù hợp cho bài toán đồ án và chạy cục bộ, nhưng tốn băng thông hơn so với WebRTC / MJPEG stream khi mở rộng nhiều camera cùng lúc.
 - **Chỉ hỗ trợ ROI hình chữ nhật:** Chưa vẽ được đa giác (polygon) hoặc vạch đếm định hướng 2 chiều (Đi vào / Đi ra).
 - **Lưu trữ tạm phía trình duyệt:** Lịch sử 10 record lưu trong `localStorage`, chưa có cơ sở dữ liệu lâu dài hay tính năng xuất file CSV/Excel.
 
 ### Hướng phát triển mở rộng
-1. **Fine-tune mô hình YOLO trên tập dữ liệu giao thông Việt Nam** và bổ sung bảng ánh xạ lớp tùy chỉnh theo từng model.
+1. **Gộp dữ liệu 5 lớp COCO 2017 + ảnh giao thông Việt Nam vào tập huấn luyện 8 lớp** (và thử nghiệm cỡ lớn hơn như `YOLO11s`) để kéo độ chính xác 5 lớp cơ bản của bản 8 lớp lên ngang bằng COCO trong khi vẫn giữ vững 3 lớp mở rộng.
 2. **Đếm lưu lượng hai chiều & ước lượng vận tốc** bằng vạch đếm (Line Crossing) hoặc vùng đa giác ROI kết hợp hiệu chuẩn phối cảnh (Homography).
 3. **Xuất dữ liệu báo cáo (CSV / JSON / Biểu đồ)** trực tiếp từ bảng lịch sử so sánh để phục vụ phân tích thống kê.
 4. **Nâng cấp truyền phát luồng trực tiếp (WebSocket / WebRTC)** và tích hợp cơ sở dữ liệu (SQLite / PostgreSQL) để lưu lịch sử lưu lượng theo khung giờ.

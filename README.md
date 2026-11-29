@@ -6,16 +6,16 @@ Traffic Vision là ứng dụng nhận diện và đếm phương tiện giao th
 
 ## Tính năng nổi bật
 
-- Nhận diện ô tô, xe máy, xe buýt, xe tải và xe đạp.
-- Phân tích ảnh, video tải lên hoặc nguồn camera RTSP.
-- Vẽ vùng đếm trực tiếp trên ảnh xem trước và xem thống kê theo từng loại xe.
-- Bật theo dõi trên video và camera để đếm cộng dồn, mỗi ID xe chỉ tính một lần.
+- Chuyển đổi trực tiếp 4 phiên bản đơn mô hình YOLO: `YOLOv5nu`, `YOLOv8n`, `YOLO11n` (5 lớp COCO: xe đạp, ô tô, xe máy, xe buýt, xe tải) và `YOLO11n Extra` (8 lớp mở rộng thêm cứu thương, xe van, taxi).
+- Giao diện động: chỉ mở rộng hiển thị 3 lớp xe mới khi chọn `YOLO11n Extra`; các mô hình COCO giữ gọn 5 lớp cơ bản kèm vệt màu đồng bộ với khung quét.
+- Phân tích ảnh, video tải lên (có giới hạn thời lượng `Phút : Giây`) hoặc nguồn camera RTSP độ trễ thấp.
+- Vẽ vùng đếm ROI trực tiếp trên khung xem trước, bật ByteTrack + bỏ phiếu nhãn ổn định để đếm cộng dồn mỗi ID một lần, và tự lưu lịch sử so sánh 10 lượt (FIFO).
 
 ## Công nghệ sử dụng
 
-- **Giao diện web:** TypeScript, React, Next.js, Tailwind CSS và shadcn/ui.
-- **Xử lý AI:** Python, FastAPI, OpenCV, YOLOv8n và ByteTrack.
-- **Dữ liệu:** Không cần cài cơ sở dữ liệu.
+- **Giao diện web:** TypeScript, React 19, Next.js 16, Tailwind CSS v4 và shadcn/ui (`base-luma`).
+- **Xử lý AI (Vision Engine):** Python 3.12, FastAPI, OpenCV, Ultralytics YOLO (`YOLOv5nu` / `YOLOv8n` / `YOLO11n` / `YOLO11n Extra`) và ByteTrack.
+- **Dữ liệu:** Không cần cài cơ sở dữ liệu (lưu lịch sử FIFO trên trình duyệt).
 
 ## Hướng dẫn bắt đầu
 
